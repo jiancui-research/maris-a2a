@@ -1,1 +1,1 @@
-# OpenMaris tests
+"""OpenMaris test suite."""
