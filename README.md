@@ -328,6 +328,11 @@ uv run pytest tests/
 uv run python examples/hospitalgpt.py
 uv run python examples/basic_agent.py
 uv run python examples/protocol_native.py
+
+# Run distributed A2A example (3 terminals)
+uv run python examples/distributed_travel_agent.py --server flight --port 8001
+uv run python examples/distributed_travel_agent.py --server hotel --port 8002
+uv run python examples/distributed_travel_agent.py --coordinator
 ```
 
 ## Examples
@@ -337,6 +342,33 @@ uv run python examples/protocol_native.py
 | `hospitalgpt.py` | Multi-agent patient outreach with policy enforcement |
 | `basic_agent.py` | Simple agent with tools and messaging |
 | `protocol_native.py` | MCP tool flow and A2A message flow demo |
+| `distributed_travel_agent.py` | **Distributed A2A**: Remote agents communicate via HTTP |
+
+## Distributed A2A Example
+
+The `distributed_travel_agent.py` demonstrates true agent-to-agent communication where agents run on separate servers:
+
+```python
+from openmaris import FormalAgent, AgentSpec
+from openmaris.protocols.a2a import A2AServer, A2AAgentBinder
+
+# 1. Create agent and run as A2A server
+flight_agent = FormalAgent(spec=flight_spec, llm_config={...})
+server = A2AServer(flight_agent, host="0.0.0.0", port=8001)
+await server.run()  # Exposes /.well-known/agent.json
+
+# 2. From another process, bind and call remote agent
+coordinator = FormalAgent(spec=coordinator_spec, llm_config={...})
+binder = A2AAgentBinder(coordinator)
+flight = await binder.bind_agent("http://localhost:8001", alias="flight_agent")
+
+# 3. Send task (validated locally, then sent via HTTP)
+success, result = await flight.send_task(
+    "Search flights",
+    input_data={"origin": "NYC", "destination": "Paris"}
+)
+# Reference monitor validates BEFORE the HTTP call is made
+```
 
 ## Related Projects
 
