@@ -655,7 +655,7 @@ uv run python examples/policy_enforcement.py
 
 ```
 open_maris_beta/
-├── src/openmaris/
+├── openmaris/                # Main package
 │   ├── __init__.py           # Package exports
 │   ├── agent.py              # FormalAgent (MCP/A2A native)
 │   ├── action.py             # Protocol-aligned actions

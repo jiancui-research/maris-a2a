@@ -90,14 +90,13 @@ open_maris_beta/
 ├── CLAUDE.md                 # This file - development guidelines
 ├── README.md                 # User-facing documentation
 ├── pyproject.toml            # Package configuration (uv)
-├── src/
-│   └── openmaris/
-│       ├── __init__.py       # Package exports
-│       ├── agent.py          # FormalAgent - main agent class
-│       ├── action.py         # Action types (SendInfo, ToolCall, etc.)
-│       ├── monitor.py        # BuiltInReferenceMonitor
-│       ├── policy/
-│       │   ├── __init__.py
+├── openmaris/                # Main package (at root level)
+│   ├── __init__.py           # Package exports
+│   ├── agent.py              # FormalAgent - main agent class
+│   ├── action.py             # Action types (SendInfo, ToolCall, etc.)
+│   ├── monitor.py            # BuiltInReferenceMonitor
+│   ├── policy/
+│   │   ├── __init__.py
 │       │   ├── enforcer.py   # MFOTL policy enforcement via MonPoly
 │       │   └── mfotl.py      # MFOTL utilities and helpers
 │       ├── protocols/
