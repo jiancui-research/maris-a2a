@@ -104,12 +104,20 @@ class FormalAgentExecutor(AgentExecutor):
         await updater.update_status(TaskState.canceled)
 
 
-class A2AServer:
-    """A2A Protocol server that wraps an SDK app with Reference Monitor.
+class FormalA2AServer:
+    """A2A Protocol server with formal verification.
 
-    Uses a2a-sdk's A2AStarletteApplication for protocol compliance
-    and routes all execution through FormalAgentExecutor for
-    MFOTL policy enforcement.
+    Extends a2a-sdk's A2AStarletteApplication with OpenMaris Reference Monitor.
+    All incoming requests are validated through FormalAgentExecutor before
+    the agent processes them.
+
+    Example:
+        from openmaris import FormalAgent, AgentSpec
+        from openmaris.protocols.a2a import FormalA2AServer
+
+        agent = FormalAgent(spec=my_spec, llm_config={...})
+        server = FormalA2AServer(agent, port=8001)
+        server.run()
 
     Requires: pip install openmaris[a2a]
     """
@@ -163,3 +171,7 @@ class A2AServer:
             host=host or self.host,
             port=port or self.port,
         )
+
+
+# Backward compatibility alias
+A2AServer = FormalA2AServer

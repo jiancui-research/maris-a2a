@@ -1,8 +1,12 @@
 """
 A2A (Agent-to-Agent) Protocol support for OpenMaris.
 
-Wraps the official a2a-sdk with OpenMaris Reference Monitor integration
-for policy-enforced agent communication.
+Extends the official a2a-sdk with OpenMaris Reference Monitor for
+policy-enforced agent communication.
+
+Main classes:
+    - FormalA2AServer: Expose a FormalAgent as an A2A server (validates incoming)
+    - FormalA2AClient: Call remote A2A agents (validates outgoing)
 
 Reference: https://github.com/google/A2A
 """
@@ -33,8 +37,11 @@ from .client import (
     bind_a2a_agents,
 )
 
-# OpenMaris wrappers (add Reference Monitor)
-from .server import A2AServer, FormalAgentExecutor
+# OpenMaris wrappers (extend SDK with Reference Monitor)
+from .server import FormalA2AServer, FormalAgentExecutor
+
+# Backward compatibility alias
+A2AServer = FormalA2AServer
 
 __all__ = [
     # SDK types
@@ -50,16 +57,17 @@ __all__ = [
     "DataPart",
     "Part",
     "Artifact",
-    # OpenMaris server
-    "A2AServer",
+    # OpenMaris server (extends SDK)
+    "FormalA2AServer",
     "FormalAgentExecutor",
-    # OpenMaris client (with formal verification)
+    "A2AServer",  # backward compat alias
+    # OpenMaris client (extends SDK)
+    "FormalA2AClient",
     "A2AAgentBinder",
     "A2ACallError",
-    "FormalA2AClient",
     "TaskResult",
     "bind_a2a_agents",
-    # Standalone client (without formal verification)
+    # Standalone client (SDK wrapper, no formal verification)
     "A2AClient",
     # Agent card generation
     "generate_agent_card",
