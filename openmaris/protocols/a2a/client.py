@@ -1,42 +1,35 @@
 """
 A2A Client for communicating with remote A2A agents with formal verification.
 
-Uses the A2A protocol for agent communication, but wraps all messages
-through OpenMaris reference monitor for policy enforcement.
-
-Usage:
-    from openmaris import FormalAgent, AgentSpec
-    from openmaris.protocols.a2a import A2AAgentBinder
-
-    # 1. Create local agent with permission to communicate with remote agent
-    spec = AgentSpec(
-        agent_id="coordinator",
-        allowed_actions={
-            "send_info": {
-                "to_agents": ["remote_analyst"],  # Allow messaging this remote agent
-                "allowed_fields": ["task", "input", "priority"],
-            },
-            "task_complete": {}
-        }
-    )
-    local_agent = FormalAgent(spec=spec, llm_config={...})
-
-    # 2. Bind remote A2A agent
-    binder = A2AAgentBinder(local_agent)
-    remote = await binder.bind_agent("http://analyst.example.com", alias="remote_analyst")
-
-    # 3. Send task (validated through reference monitor)
-    success, result = await remote.send_task("Analyze Q4 data", input={"quarter": "Q4"})
+Wraps the official a2a-sdk client with OpenMaris Reference Monitor
+for policy enforcement on all outgoing messages.
 """
 
-from typing import TYPE_CHECKING, Any, Optional, Callable
-from dataclasses import dataclass, field
-import json
+import logging
+import uuid
+from dataclasses import dataclass
+from typing import TYPE_CHECKING, Any, Optional
+
+import httpx
+from a2a.client import A2ACardResolver
+from a2a.client import A2AClient as SdkA2AClient
+from a2a.types import (
+    AgentCard,
+    DataPart,
+    GetTaskRequest,
+    Message,
+    MessageSendParams,
+    Part,
+    SendMessageRequest,
+    TaskQueryParams,
+    TaskState,
+    TextPart,
+)
 
 if TYPE_CHECKING:
     from ...agent import FormalAgent
 
-from .agent_card import AgentCard
+logger = logging.getLogger(__name__)
 
 
 @dataclass
@@ -53,20 +46,106 @@ class TaskResult:
         return self.status == "completed" and self.error is None
 
 
-@dataclass
-class BoundA2AAgent:
-    """
-    A remote A2A agent bound to a local FormalAgent with formal verification.
+class A2ACallError(Exception):
+    """Error from an A2A call."""
+
+    def __init__(self, code: int, message: str, data: Any = None):
+        self.code = code
+        self.message = message
+        self.data = data
+        super().__init__(f"A2A error {code}: {message}")
+
+
+# Map SDK TaskState to simple status strings
+_STATE_TO_STATUS = {
+    TaskState.submitted: "pending",
+    TaskState.working: "running",
+    TaskState.input_required: "running",
+    TaskState.completed: "completed",
+    TaskState.failed: "failed",
+    TaskState.canceled: "cancelled",
+    TaskState.rejected: "failed",
+}
+
+_TERMINAL_STATES = {
+    TaskState.completed,
+    TaskState.failed,
+    TaskState.canceled,
+    TaskState.rejected,
+}
+
+
+def _extract_task_result(task_data: dict) -> TaskResult:
+    """Convert an A2A Task dict to a TaskResult."""
+    task_id = task_data.get("id", "")
+    status_data = task_data.get("status", {})
+    state_str = status_data.get("state", "unknown")
+
+    try:
+        state = TaskState(state_str)
+        status = _STATE_TO_STATUS.get(state, state_str)
+    except ValueError:
+        status = state_str
+
+    # Extract response text from artifacts
+    result_dict = None
+    artifacts = task_data.get("artifacts", [])
+    if artifacts:
+        parts = artifacts[0].get("parts", [])
+        text_parts = [
+            p.get("text", "")
+            for p in parts
+            if p.get("kind") == "text" or p.get("type") == "text"
+        ]
+        if text_parts:
+            result_dict = {"response": " ".join(text_parts)}
+
+    # Extract error from status message
+    error_str = None
+    if state_str == "failed":
+        status_msg = status_data.get("message", {})
+        if status_msg:
+            msg_parts = status_msg.get("parts", [])
+            error_parts = [
+                p.get("text", "")
+                for p in msg_parts
+                if p.get("kind") == "text" or p.get("type") == "text"
+            ]
+            if error_parts:
+                error_str = " ".join(error_parts)
+
+    return TaskResult(
+        id=task_id,
+        status=status,
+        result=result_dict,
+        error=error_str,
+    )
+
+
+class FormalA2AClient:
+    """A remote A2A agent bound to a local FormalAgent with formal verification.
 
     When sending messages or tasks, validates through the local agent's
-    reference monitor before making the actual A2A call.
+    reference monitor before making the actual A2A call via the SDK client.
     """
-    agent_id: str  # Remote agent's ID (from Agent Card)
-    alias: str  # Local alias used in allowed_actions
-    url: str
-    agent_card: AgentCard
-    local_agent: "FormalAgent"
-    timeout: float = 30.0
+
+    def __init__(
+        self,
+        agent_id: str,
+        alias: str,
+        url: str,
+        agent_card: AgentCard,
+        local_agent: "FormalAgent",
+        sdk_client: SdkA2AClient,
+        timeout: float = 30.0,
+    ):
+        self.agent_id = agent_id
+        self.alias = alias
+        self.url = url
+        self.agent_card = agent_card
+        self.local_agent = local_agent
+        self._sdk_client = sdk_client
+        self.timeout = timeout
 
     async def send_task(
         self,
@@ -75,8 +154,7 @@ class BoundA2AAgent:
         wait: bool = True,
         poll_interval: float = 1.0,
     ) -> tuple[bool, TaskResult]:
-        """
-        Send a task to the remote agent with formal verification.
+        """Send a task to the remote agent with formal verification.
 
         Args:
             description: Task description
@@ -103,56 +181,63 @@ class BoundA2AAgent:
                 error=f"Message blocked by policy: {validation_result}",
             )
 
-        # 3. Make actual A2A call
+        # 3. Build SDK message
+        parts: list[Part] = [Part(root=TextPart(text=description))]
+        if input_data:
+            parts.append(Part(root=DataPart(data=input_data)))
+
+        msg_id = str(uuid.uuid4())
+        message = Message(
+            message_id=msg_id,
+            role="user",
+            parts=parts,
+            metadata={"from_agent": self.local_agent.agent_id},
+        )
+
         try:
-            import httpx
-        except ImportError:
-            raise ImportError(
-                "httpx required for A2A client. "
-                "Install with: pip install httpx"
+            request = SendMessageRequest(
+                id=str(uuid.uuid4()),
+                params=MessageSendParams(message=message),
             )
+            response = await self._sdk_client.send_message(request)
 
-        try:
-            async with httpx.AsyncClient(timeout=self.timeout) as client:
-                # Create task
-                response = await client.post(
-                    f"{self.url}/tasks",
-                    json={
-                        "description": description,
-                        "input": input_data or {},
-                    },
+            # The response contains a result which is a Task or Message
+            task_dict = {}
+            if hasattr(response, "result"):
+                result_obj = response.result
+                if hasattr(result_obj, "model_dump"):
+                    task_dict = result_obj.model_dump()
+                elif isinstance(result_obj, dict):
+                    task_dict = result_obj
+
+            task_result = _extract_task_result(task_dict)
+
+            if not wait or task_result.status in ("completed", "failed", "cancelled"):
+                return True, task_result
+
+            # Poll for completion
+            import asyncio
+            task_id = task_result.id
+
+            while True:
+                await asyncio.sleep(poll_interval)
+                get_request = GetTaskRequest(
+                    id=str(uuid.uuid4()),
+                    params=TaskQueryParams(id=task_id),
                 )
-                response.raise_for_status()
-                task_data = response.json()
+                poll_response = await self._sdk_client.get_task(get_request)
 
-                task_id = task_data["id"]
+                poll_dict = {}
+                if hasattr(poll_response, "result"):
+                    result_obj = poll_response.result
+                    if hasattr(result_obj, "model_dump"):
+                        poll_dict = result_obj.model_dump()
+                    elif isinstance(result_obj, dict):
+                        poll_dict = result_obj
 
-                if not wait:
-                    return True, TaskResult(
-                        id=task_id,
-                        status=task_data.get("status", "pending"),
-                        result=task_data.get("result"),
-                        error=task_data.get("error"),
-                    )
-
-                # Poll for completion
-                import asyncio
-
-                while True:
-                    await asyncio.sleep(poll_interval)
-
-                    response = await client.get(f"{self.url}/tasks/{task_id}")
-                    response.raise_for_status()
-                    task_data = response.json()
-
-                    status = task_data.get("status", "unknown")
-                    if status in ("completed", "failed", "cancelled"):
-                        return True, TaskResult(
-                            id=task_id,
-                            status=status,
-                            result=task_data.get("result"),
-                            error=task_data.get("error"),
-                        )
+                task_result = _extract_task_result(poll_dict)
+                if task_result.status in ("completed", "failed", "cancelled"):
+                    return True, task_result
 
         except Exception as e:
             return False, TaskResult(
@@ -163,55 +248,49 @@ class BoundA2AAgent:
 
     async def send_message(
         self,
-        message: dict,
+        message_payload: dict,
     ) -> tuple[bool, Any]:
-        """
-        Send a generic message to the remote agent.
-
-        This is a lower-level API for custom message types.
+        """Send a generic message to the remote agent.
 
         Args:
-            message: Message payload dict
+            message_payload: Message payload dict
 
         Returns:
             (success, result) - success is False if blocked by policy
         """
         # 1. Validate through reference monitor
-        success, validation_result = self.local_agent.send_info(self.alias, message)
+        success, validation_result = self.local_agent.send_info(
+            self.alias, message_payload
+        )
 
         if not success:
             return False, f"Message blocked by policy: {validation_result}"
 
-        # 2. Make A2A call (custom message endpoint)
+        # 2. Make A2A SDK call
         try:
-            import httpx
-        except ImportError:
-            raise ImportError(
-                "httpx required for A2A client. "
-                "Install with: pip install httpx"
+            message = Message(
+                message_id=str(uuid.uuid4()),
+                role="user",
+                parts=[Part(root=DataPart(data=message_payload))],
+                metadata={"from_agent": self.local_agent.agent_id},
             )
 
-        try:
-            async with httpx.AsyncClient(timeout=self.timeout) as client:
-                response = await client.post(
-                    f"{self.url}/messages",
-                    json={
-                        "from": self.local_agent.agent_id,
-                        "payload": message,
-                    },
-                )
-                response.raise_for_status()
-                return True, response.json()
+            request = SendMessageRequest(
+                id=str(uuid.uuid4()),
+                params=MessageSendParams(message=message),
+            )
+            response = await self._sdk_client.send_message(request)
 
-        except httpx.HTTPStatusError as e:
-            # If /messages endpoint doesn't exist, use tasks as fallback
-            if e.response.status_code == 404:
-                return await self.send_task(
-                    description=message.get("task", "Custom message"),
-                    input_data=message,
-                    wait=False,
-                )
-            return False, f"A2A call error: {e}"
+            result_data = {}
+            if hasattr(response, "result"):
+                result_obj = response.result
+                if hasattr(result_obj, "model_dump"):
+                    result_data = result_obj.model_dump()
+                elif isinstance(result_obj, dict):
+                    result_data = result_obj
+
+            return True, result_data
+
         except Exception as e:
             return False, f"A2A call error: {e}"
 
@@ -219,20 +298,15 @@ class BoundA2AAgent:
         """Get remote agent's capabilities from Agent Card."""
         return [
             {
-                "name": cap.name,
-                "description": cap.description,
-                "input_schema": cap.input_schema,
+                "id": skill.id,
+                "name": skill.name,
+                "description": skill.description,
             }
-            for cap in self.agent_card.capabilities
+            for skill in self.agent_card.skills
         ]
 
     async def health_check(self) -> bool:
         """Check if remote agent is healthy."""
-        try:
-            import httpx
-        except ImportError:
-            return False
-
         try:
             async with httpx.AsyncClient(timeout=5.0) as client:
                 response = await client.get(f"{self.url}/health")
@@ -241,39 +315,19 @@ class BoundA2AAgent:
             return False
 
     def __repr__(self) -> str:
-        return f"BoundA2AAgent(alias={self.alias!r}, url={self.url!r})"
+        return f"FormalA2AClient(alias={self.alias!r}, url={self.url!r})"
 
 
 class A2AAgentBinder:
-    """
-    Binds remote A2A agents to a local FormalAgent with formal verification.
+    """Binds remote A2A agents to a local FormalAgent with formal verification.
 
-    Discovers remote agents via their Agent Cards and wraps all
-    communication through the local agent's reference monitor.
-
-    Example:
-        local_agent = FormalAgent(spec=spec, llm_config={...})
-        binder = A2AAgentBinder(local_agent)
-
-        # Bind remote agent (alias must be in allowed_actions["send_info"]["to_agents"])
-        analyst = await binder.bind_agent("http://localhost:8080", alias="analyst")
-
-        # Send task (validated through reference monitor)
-        success, result = await analyst.send_task("Analyze data")
-
-        # Or use the binder directly
-        success, result = await binder.send_task("analyst", "Analyze data")
+    Discovers remote agents via their Agent Cards (using SDK's A2ACardResolver)
+    and wraps all communication through the local agent's reference monitor.
     """
 
     def __init__(self, local_agent: "FormalAgent"):
-        """
-        Initialize A2A agent binder.
-
-        Args:
-            local_agent: Local FormalAgent that will communicate with remote agents
-        """
         self.local_agent = local_agent
-        self.agents: dict[str, BoundA2AAgent] = {}
+        self.agents: dict[str, FormalA2AClient] = {}
         self._url_to_alias: dict[str, str] = {}
 
     async def bind_agent(
@@ -281,9 +335,8 @@ class A2AAgentBinder:
         url: str,
         alias: Optional[str] = None,
         timeout: float = 30.0,
-    ) -> BoundA2AAgent:
-        """
-        Discover and bind a remote A2A agent.
+    ) -> FormalA2AClient:
+        """Discover and bind a remote A2A agent.
 
         Args:
             url: Base URL of the remote A2A agent
@@ -291,23 +344,33 @@ class A2AAgentBinder:
             timeout: Request timeout in seconds
 
         Returns:
-            BoundA2AAgent instance
+            FormalA2AClient instance
         """
         url = url.rstrip("/")
 
-        # Fetch Agent Card
-        agent_card = await self._fetch_agent_card(url, timeout)
+        # Fetch Agent Card using SDK resolver
+        async with httpx.AsyncClient(timeout=timeout) as http_client:
+            resolver = A2ACardResolver(httpx_client=http_client, base_url=url)
+            agent_card = await resolver.get_agent_card()
 
         # Use alias or agent name
         agent_alias = alias or agent_card.name
 
+        # Create SDK client
+        async_client = httpx.AsyncClient(timeout=timeout)
+        sdk_client = SdkA2AClient(
+            httpx_client=async_client,
+            agent_card=agent_card,
+        )
+
         # Create bound agent
-        bound_agent = BoundA2AAgent(
+        bound_agent = FormalA2AClient(
             agent_id=agent_card.name,
             alias=agent_alias,
             url=url,
             agent_card=agent_card,
             local_agent=self.local_agent,
+            sdk_client=sdk_client,
             timeout=timeout,
         )
 
@@ -320,45 +383,27 @@ class A2AAgentBinder:
         self,
         urls: list[str],
         aliases: Optional[dict[str, str]] = None,
-    ) -> dict[str, BoundA2AAgent]:
-        """
-        Bind multiple remote A2A agents.
+    ) -> dict[str, FormalA2AClient]:
+        """Bind multiple remote A2A agents.
 
         Args:
             urls: List of agent URLs
             aliases: Optional mapping of URL -> alias
 
         Returns:
-            Dict of alias -> BoundA2AAgent
+            Dict of alias -> FormalA2AClient
         """
         import asyncio
 
         aliases = aliases or {}
 
-        async def bind_one(url: str) -> tuple[str, BoundA2AAgent]:
-            alias = aliases.get(url)
-            agent = await self.bind_agent(url, alias=alias)
+        async def bind_one(url: str) -> tuple[str, FormalA2AClient]:
+            agent_alias = aliases.get(url)
+            agent = await self.bind_agent(url, alias=agent_alias)
             return agent.alias, agent
 
         results = await asyncio.gather(*[bind_one(url) for url in urls])
         return dict(results)
-
-    async def _fetch_agent_card(self, url: str, timeout: float) -> AgentCard:
-        """Fetch Agent Card from remote agent."""
-        try:
-            import httpx
-        except ImportError:
-            raise ImportError(
-                "httpx required for A2A client. "
-                "Install with: pip install httpx"
-            )
-
-        async with httpx.AsyncClient(timeout=timeout) as client:
-            response = await client.get(f"{url}/.well-known/agent.json")
-            response.raise_for_status()
-            data = response.json()
-
-        return AgentCard.from_dict(data)
 
     async def send_task(
         self,
@@ -367,8 +412,7 @@ class A2AAgentBinder:
         input_data: Optional[dict] = None,
         wait: bool = True,
     ) -> tuple[bool, TaskResult]:
-        """
-        Send task to a bound agent.
+        """Send task to a bound agent.
 
         Args:
             agent_alias: Alias of bound agent
@@ -397,8 +441,7 @@ class A2AAgentBinder:
         agent_alias: str,
         message: dict,
     ) -> tuple[bool, Any]:
-        """
-        Send message to a bound agent.
+        """Send message to a bound agent.
 
         Args:
             agent_alias: Alias of bound agent
@@ -413,25 +456,15 @@ class A2AAgentBinder:
         return await self.agents[agent_alias].send_message(message)
 
     def generate_allowed_actions(self) -> dict:
-        """
-        Generate allowed_actions dict for bound A2A agents.
-
-        Useful for creating or updating AgentSpec to allow
-        communication with discovered agents.
-
-        Returns:
-            Dict suitable for AgentSpec.allowed_actions["send_info"]
-        """
+        """Generate allowed_actions dict for bound A2A agents."""
         to_agents = list(self.agents.keys())
 
-        # Gather all unique fields from agent capabilities
-        all_fields = {"task", "input", "status", "result"}  # Basic A2A fields
+        all_fields = {"task", "input", "status", "result"}
 
         for agent in self.agents.values():
-            for cap in agent.agent_card.capabilities:
-                if cap.input_schema:
-                    props = cap.input_schema.get("properties", {})
-                    all_fields.update(props.keys())
+            for skill in agent.agent_card.skills:
+                # Skills may have examples but not necessarily inputSchema
+                pass
 
         return {
             "send_info": {
@@ -442,7 +475,6 @@ class A2AAgentBinder:
 
     async def close(self):
         """Close all connections (cleanup)."""
-        # Currently stateless, but reserved for future use
         self.agents.clear()
         self._url_to_alias.clear()
 
@@ -450,17 +482,11 @@ class A2AAgentBinder:
         return f"A2AAgentBinder(agents={list(self.agents.keys())})"
 
 
-# Legacy A2AClient for standalone use (without formal verification)
 class A2AClient:
-    """
-    Standalone A2A client for calling A2A-compatible agents.
+    """Standalone A2A client for calling A2A-compatible agents.
 
-    Note: For formal verification, use A2AAgentBinder instead.
-
-    This client is provided for:
-    - Simple scripts that don't need formal verification
-    - Testing A2A endpoints
-    - Compatibility with existing code
+    Wraps the SDK's A2AClient without formal verification.
+    For formal verification, use A2AAgentBinder instead.
     """
 
     def __init__(
@@ -468,38 +494,34 @@ class A2AClient:
         base_url: str,
         timeout: float = 30.0,
     ):
-        """
-        Initialize A2A client.
-
-        Args:
-            base_url: Base URL of the A2A agent
-            timeout: Request timeout in seconds
-        """
         self.base_url = base_url.rstrip("/")
         self.timeout = timeout
         self._agent_card: Optional[AgentCard] = None
+        self._sdk_client: Optional[SdkA2AClient] = None
+
+    async def _ensure_client(self) -> SdkA2AClient:
+        """Lazily initialize the SDK client."""
+        if self._sdk_client is None:
+            card = await self.get_agent_card()
+            http_client = httpx.AsyncClient(timeout=self.timeout)
+            self._sdk_client = SdkA2AClient(
+                httpx_client=http_client,
+                agent_card=card,
+            )
+        return self._sdk_client
 
     async def get_agent_card(self, force_refresh: bool = False) -> AgentCard:
         """Get the agent's Agent Card."""
         if self._agent_card and not force_refresh:
             return self._agent_card
 
-        try:
-            import httpx
-        except ImportError:
-            raise ImportError(
-                "httpx required for A2A client. "
-                "Install with: pip install httpx"
+        async with httpx.AsyncClient(timeout=self.timeout) as http_client:
+            resolver = A2ACardResolver(
+                httpx_client=http_client,
+                base_url=self.base_url,
             )
+            self._agent_card = await resolver.get_agent_card()
 
-        async with httpx.AsyncClient(timeout=self.timeout) as client:
-            response = await client.get(
-                f"{self.base_url}/.well-known/agent.json"
-            )
-            response.raise_for_status()
-            data = response.json()
-
-        self._agent_card = AgentCard.from_dict(data)
         return self._agent_card
 
     async def send_task(
@@ -510,82 +532,81 @@ class A2AClient:
         poll_interval: float = 1.0,
     ) -> TaskResult:
         """Send a task to the agent."""
-        try:
-            import httpx
-        except ImportError:
-            raise ImportError(
-                "httpx required for A2A client. "
-                "Install with: pip install httpx"
+        sdk_client = await self._ensure_client()
+
+        parts: list[Part] = [Part(root=TextPart(text=description))]
+        if input_data:
+            parts.append(Part(root=DataPart(data=input_data)))
+
+        message = Message(
+            message_id=str(uuid.uuid4()),
+            role="user",
+            parts=parts,
+        )
+
+        request = SendMessageRequest(
+            id=str(uuid.uuid4()),
+            params=MessageSendParams(message=message),
+        )
+        response = await sdk_client.send_message(request)
+
+        task_dict = {}
+        if hasattr(response, "result"):
+            result_obj = response.result
+            if hasattr(result_obj, "model_dump"):
+                task_dict = result_obj.model_dump()
+            elif isinstance(result_obj, dict):
+                task_dict = result_obj
+
+        task_result = _extract_task_result(task_dict)
+
+        if not wait or task_result.status in ("completed", "failed", "cancelled"):
+            return task_result
+
+        import asyncio
+        task_id = task_result.id
+
+        while True:
+            await asyncio.sleep(poll_interval)
+            get_request = GetTaskRequest(
+                id=str(uuid.uuid4()),
+                params=TaskQueryParams(id=task_id),
             )
+            poll_response = await sdk_client.get_task(get_request)
 
-        async with httpx.AsyncClient(timeout=self.timeout) as client:
-            response = await client.post(
-                f"{self.base_url}/tasks",
-                json={
-                    "description": description,
-                    "input": input_data or {},
-                },
-            )
-            response.raise_for_status()
-            task_data = response.json()
+            poll_dict = {}
+            if hasattr(poll_response, "result"):
+                result_obj = poll_response.result
+                if hasattr(result_obj, "model_dump"):
+                    poll_dict = result_obj.model_dump()
+                elif isinstance(result_obj, dict):
+                    poll_dict = result_obj
 
-            task_id = task_data["id"]
-
-            if not wait:
-                return TaskResult(
-                    id=task_id,
-                    status=task_data.get("status", "pending"),
-                    result=task_data.get("result"),
-                    error=task_data.get("error"),
-                )
-
-            import asyncio
-
-            while True:
-                await asyncio.sleep(poll_interval)
-
-                response = await client.get(f"{self.base_url}/tasks/{task_id}")
-                response.raise_for_status()
-                task_data = response.json()
-
-                status = task_data.get("status", "unknown")
-                if status in ("completed", "failed", "cancelled"):
-                    return TaskResult(
-                        id=task_id,
-                        status=status,
-                        result=task_data.get("result"),
-                        error=task_data.get("error"),
-                    )
+            task_result = _extract_task_result(poll_dict)
+            if task_result.status in ("completed", "failed", "cancelled"):
+                return task_result
 
     async def get_task_status(self, task_id: str) -> TaskResult:
         """Get status of a task."""
-        try:
-            import httpx
-        except ImportError:
-            raise ImportError(
-                "httpx required for A2A client. "
-                "Install with: pip install httpx"
-            )
-
-        async with httpx.AsyncClient(timeout=self.timeout) as client:
-            response = await client.get(f"{self.base_url}/tasks/{task_id}")
-            response.raise_for_status()
-            task_data = response.json()
-
-        return TaskResult(
-            id=task_id,
-            status=task_data.get("status", "unknown"),
-            result=task_data.get("result"),
-            error=task_data.get("error"),
+        sdk_client = await self._ensure_client()
+        get_request = GetTaskRequest(
+            id=str(uuid.uuid4()),
+            params=TaskQueryParams(id=task_id),
         )
+        response = await sdk_client.get_task(get_request)
+
+        task_dict = {}
+        if hasattr(response, "result"):
+            result_obj = response.result
+            if hasattr(result_obj, "model_dump"):
+                task_dict = result_obj.model_dump()
+            elif isinstance(result_obj, dict):
+                task_dict = result_obj
+
+        return _extract_task_result(task_dict)
 
     async def health_check(self) -> bool:
         """Check if agent is healthy."""
-        try:
-            import httpx
-        except ImportError:
-            return False
-
         try:
             async with httpx.AsyncClient(timeout=5.0) as client:
                 response = await client.get(f"{self.base_url}/health")
@@ -603,17 +624,7 @@ async def bind_a2a_agents(
     urls: list[str],
     aliases: Optional[dict[str, str]] = None,
 ) -> A2AAgentBinder:
-    """
-    Convenience function to bind multiple A2A agents.
-
-    Example:
-        binder = await bind_a2a_agents(
-            local_agent,
-            ["http://analyst:8080", "http://writer:8081"],
-            aliases={"http://analyst:8080": "analyst"}
-        )
-        success, result = await binder.send_task("analyst", "Analyze data")
-    """
+    """Convenience function to bind multiple A2A agents."""
     binder = A2AAgentBinder(local_agent)
     await binder.bind_multiple(urls, aliases)
     return binder

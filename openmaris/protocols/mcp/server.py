@@ -5,8 +5,8 @@ Exposes FormalAgent tools via Model Context Protocol.
 All tool calls go through the reference monitor for verification.
 """
 
-from typing import TYPE_CHECKING, Any, Optional
 import json
+from typing import TYPE_CHECKING, Any, Optional
 
 if TYPE_CHECKING:
     from ...agent import FormalAgent
@@ -144,7 +144,7 @@ class MCPServer:
         try:
             from mcp.server import Server
             from mcp.server.stdio import stdio_server
-            from mcp.types import Tool, TextContent
+            from mcp.types import TextContent, Tool
         except ImportError:
             raise ImportError(
                 "mcp package required for MCP server. "

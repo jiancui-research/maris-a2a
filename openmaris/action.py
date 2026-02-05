@@ -7,10 +7,9 @@ All agent behaviors are expressed as typed Actions that can be:
 - Checked against temporal policies
 """
 
+import json
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
-from typing import Any
-import json
 
 
 @dataclass
@@ -158,4 +157,27 @@ class ReceiveInfoAction(Action):
         info_str = self._escape_mfotl_string(json.dumps(self.info))
         return [
             f'receive_info("{self.agent_id}","{self.from_agent}","{self.info_type}","{info_str}")'
+        ]
+
+
+@dataclass
+class A2AMessageAction(Action):
+    """
+    Action for A2A protocol messages (JSON-RPC).
+
+    Tracks A2A method calls for MFOTL policy enforcement.
+    Logged when an agent sends or receives an A2A JSON-RPC message.
+    """
+    method: str = ""  # a2a method: message/send, tasks/get, tasks/cancel
+    task_id: str = ""
+    to_agent: str = ""
+
+    def __post_init__(self):
+        self.action_type = "a2a_message"
+
+    def to_mfotl(self) -> list[str]:
+        """Generate MFOTL event for A2A message"""
+        method_str = self._escape_mfotl_string(self.method)
+        return [
+            f'a2a_message("{self.agent_id}","{self.to_agent}","{method_str}","{self.task_id}")'
         ]

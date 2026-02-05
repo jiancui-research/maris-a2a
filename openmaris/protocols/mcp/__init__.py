@@ -11,8 +11,8 @@ Features:
 - All tool calls go through the reference monitor
 """
 
+from .client import BoundMCPTool, MCPToolBinder, bind_mcp_tools
 from .server import MCPServer
-from .client import MCPToolBinder, BoundMCPTool, bind_mcp_tools
 
 __all__ = [
     "MCPServer",

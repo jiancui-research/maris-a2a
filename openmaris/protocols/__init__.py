@@ -5,7 +5,7 @@ Provides A2A (Agent-to-Agent) and MCP (Model Context Protocol)
 support for exposing agents and tools to external systems.
 """
 
-from .a2a import A2AServer, A2AClient, AgentCard
+from .a2a import A2AClient, A2AServer, AgentCard
 from .mcp import MCPServer
 
 __all__ = [

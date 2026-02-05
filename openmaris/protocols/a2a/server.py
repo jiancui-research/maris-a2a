@@ -1,30 +1,117 @@
 """
 A2A Server implementation.
 
-Exposes a FormalAgent as an A2A-compatible service using FastAPI.
+Wraps the official a2a-sdk with OpenMaris Reference Monitor integration.
+Implements AgentExecutor to validate all incoming messages through MFOTL
+policies BEFORE processing.
 """
 
-from typing import TYPE_CHECKING, Any, Optional
-import json
-import uuid
+import logging
+import time
+from typing import TYPE_CHECKING, Optional
+
+from a2a.server.agent_execution import AgentExecutor, RequestContext
+from a2a.server.apps import A2AStarletteApplication
+from a2a.server.events import EventQueue
+from a2a.server.request_handlers import DefaultRequestHandler
+from a2a.server.tasks import InMemoryTaskStore, TaskUpdater
+from a2a.types import AgentCard, TaskState
+from a2a.utils import new_agent_text_message
+
+from ...action import ReceiveInfoAction
+from .agent_card import generate_agent_card
 
 if TYPE_CHECKING:
     from ...agent import FormalAgent
 
-from .agent_card import AgentCard, generate_agent_card
+logger = logging.getLogger(__name__)
+
+
+class FormalAgentExecutor(AgentExecutor):
+    """AgentExecutor that routes through OpenMaris Reference Monitor.
+
+    All incoming A2A messages are validated against the agent's MFOTL
+    policies BEFORE execution. If the policy denies the message, the
+    task is marked as failed.
+    """
+
+    def __init__(self, agent: "FormalAgent"):
+        self.agent = agent
+
+    async def execute(
+        self, context: RequestContext, event_queue: EventQueue
+    ) -> None:
+        """Execute a task request after Reference Monitor validation."""
+        # 1. Extract user input text
+        user_input = context.get_user_input()
+        input_text = ""
+        if user_input and user_input.parts:
+            text_parts = []
+            for part in user_input.parts:
+                root = part.root if hasattr(part, "root") else part
+                if hasattr(root, "text"):
+                    text_parts.append(root.text)
+            input_text = " ".join(text_parts)
+
+        # 2. Reference Monitor check (BEFORE execution)
+        from_agent = "a2a_client"
+        if user_input and user_input.metadata:
+            from_agent = user_input.metadata.get("from_agent", "a2a_client")
+
+        action = ReceiveInfoAction(
+            agent_id=self.agent.agent_id,
+            timestamp=int(time.time()),
+            from_agent=from_agent,
+            info_type="a2a_message",
+            info={"text": input_text, "role": "user"},
+        )
+        allowed, reason = self.agent.monitor.capture_and_log(action)
+
+        updater = TaskUpdater(event_queue, context.task_id, context.context_id)
+
+        if not allowed:
+            await updater.update_status(
+                TaskState.failed,
+                new_agent_text_message(f"Policy violation: {reason}"),
+            )
+            return
+
+        # 3. Execute agent
+        try:
+            await updater.update_status(TaskState.working)
+            result = await self.agent.run(input_text)
+
+            await updater.add_artifact(
+                [{"type": "text", "text": result.response}],
+                name="response",
+            )
+            await updater.update_status(
+                TaskState.completed,
+                new_agent_text_message(result.response),
+            )
+        except Exception as e:
+            logger.exception("Agent execution failed")
+            await updater.update_status(
+                TaskState.failed,
+                new_agent_text_message(str(e)),
+            )
+
+    async def cancel(
+        self, context: RequestContext, event_queue: EventQueue
+    ) -> None:
+        """Cancel a running task."""
+        updater = TaskUpdater(event_queue, context.task_id, context.context_id)
+        await updater.update_status(TaskState.canceled)
 
 
 class A2AServer:
-    """
-    A2A Protocol server for exposing agents.
+    """A2A Protocol server that wraps an SDK app with Reference Monitor.
 
-    Implements the A2A protocol endpoints:
-    - GET /.well-known/agent.json - Agent Card discovery
-    - POST /tasks - Create new task
-    - GET /tasks/{id} - Get task status
-    - POST /tasks/{id}/cancel - Cancel task
+    Uses a2a-sdk's A2AStarletteApplication for protocol compliance
+    and routes all execution through FormalAgentExecutor for
+    MFOTL policy enforcement.
 
-    Requires FastAPI: pip install openmaris[a2a]
+    Requires: pip install openmaris[a2a]
     """
 
     def __init__(
@@ -34,15 +121,6 @@ class A2AServer:
         port: int = 8080,
         agent_card: Optional[AgentCard] = None,
     ):
-        """
-        Initialize A2A server.
-
-        Args:
-            agent: FormalAgent to expose
-            host: Host to bind to
-            port: Port to listen on
-            agent_card: Custom AgentCard (auto-generated if not provided)
-        """
         self.agent = agent
         self.host = host
         self.port = port
@@ -50,118 +128,23 @@ class A2AServer:
             agent.spec,
             url=f"http://{host}:{port}",
         )
-
-        # Task storage
-        self._tasks: dict[str, dict] = {}
-
-        # FastAPI app (created on run)
-        self._app = None
-
-    def _create_app(self) -> Any:
-        """Create FastAPI application."""
-        try:
-            from fastapi import FastAPI, HTTPException
-            from fastapi.responses import JSONResponse
-            from pydantic import BaseModel
-        except ImportError:
-            raise ImportError(
-                "FastAPI required for A2A server. "
-                "Install with: pip install openmaris[a2a]"
-            )
-
-        app = FastAPI(
-            title=f"{self.agent.agent_id} - A2A Agent",
-            description=self.agent.spec.description,
+        self._executor = FormalAgentExecutor(agent)
+        self._task_store = InMemoryTaskStore()
+        self._handler = DefaultRequestHandler(
+            agent_executor=self._executor,
+            task_store=self._task_store,
+        )
+        self._app = A2AStarletteApplication(
+            agent_card=self.agent_card,
+            http_handler=self._handler,
         )
 
-        # Define request models
-        class TaskInput(BaseModel):
-            description: str
-            input: dict = {}
-
-        class TaskResponse(BaseModel):
-            id: str
-            status: str
-            result: Optional[dict] = None
-            error: Optional[str] = None
-
-        # Agent Card endpoint
-        @app.get("/.well-known/agent.json")
-        async def get_agent_card():
-            return JSONResponse(content=self.agent_card.to_dict())
-
-        # Create task
-        @app.post("/tasks")
-        async def create_task(task_input: TaskInput):
-            task_id = str(uuid.uuid4())
-
-            # Store task
-            self._tasks[task_id] = {
-                "id": task_id,
-                "status": "pending",
-                "description": task_input.description,
-                "input": task_input.input,
-                "result": None,
-                "error": None,
-            }
-
-            # Execute task asynchronously
-            try:
-                self._tasks[task_id]["status"] = "running"
-
-                # Build task prompt
-                prompt = task_input.description
-                if task_input.input:
-                    prompt += f"\n\nInput: {json.dumps(task_input.input)}"
-
-                # Run agent
-                result = await self.agent.run(prompt)
-
-                self._tasks[task_id]["status"] = "completed"
-                self._tasks[task_id]["result"] = {
-                    "response": result.response,
-                    "success": result.success,
-                }
-
-            except Exception as e:
-                self._tasks[task_id]["status"] = "failed"
-                self._tasks[task_id]["error"] = str(e)
-
-            return TaskResponse(**self._tasks[task_id])
-
-        # Get task status
-        @app.get("/tasks/{task_id}")
-        async def get_task(task_id: str):
-            if task_id not in self._tasks:
-                raise HTTPException(status_code=404, detail="Task not found")
-            return TaskResponse(**self._tasks[task_id])
-
-        # Cancel task
-        @app.post("/tasks/{task_id}/cancel")
-        async def cancel_task(task_id: str):
-            if task_id not in self._tasks:
-                raise HTTPException(status_code=404, detail="Task not found")
-
-            task = self._tasks[task_id]
-            if task["status"] in ("completed", "failed", "cancelled"):
-                raise HTTPException(
-                    status_code=400,
-                    detail=f"Cannot cancel task with status: {task['status']}"
-                )
-
-            task["status"] = "cancelled"
-            return TaskResponse(**task)
-
-        # Health check
-        @app.get("/health")
-        async def health_check():
-            return {"status": "healthy", "agent": self.agent.agent_id}
-
-        return app
+    def build(self):
+        """Build the Starlette ASGI application."""
+        return self._app.build()
 
     def run(self, host: Optional[str] = None, port: Optional[int] = None) -> None:
-        """
-        Start the A2A server.
+        """Start the A2A server.
 
         Args:
             host: Override host
@@ -175,47 +158,8 @@ class A2AServer:
                 "Install with: pip install openmaris[a2a]"
             )
 
-        self._app = self._create_app()
-
         uvicorn.run(
-            self._app,
+            self.build(),
             host=host or self.host,
             port=port or self.port,
         )
-
-    async def handle_request(self, request: dict) -> dict:
-        """
-        Handle a single A2A request (for testing/embedding).
-
-        Args:
-            request: Request dict with 'method', 'path', 'body'
-
-        Returns:
-            Response dict
-        """
-        method = request.get("method", "GET").upper()
-        path = request.get("path", "/")
-        body = request.get("body", {})
-
-        if path == "/.well-known/agent.json" and method == "GET":
-            return self.agent_card.to_dict()
-
-        elif path == "/tasks" and method == "POST":
-            task_id = str(uuid.uuid4())
-            self._tasks[task_id] = {
-                "id": task_id,
-                "status": "pending",
-                "description": body.get("description", ""),
-                "input": body.get("input", {}),
-                "result": None,
-                "error": None,
-            }
-            return self._tasks[task_id]
-
-        elif path.startswith("/tasks/") and method == "GET":
-            task_id = path.split("/")[2]
-            if task_id in self._tasks:
-                return self._tasks[task_id]
-            return {"error": "Task not found"}
-
-        return {"error": "Unknown endpoint"}

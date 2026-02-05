@@ -5,9 +5,9 @@ Provides parsing, validation, and generation of MFOTL formulas
 and signatures for policy definition.
 """
 
+import re
 from dataclasses import dataclass, field
 from typing import Optional
-import re
 
 
 @dataclass

@@ -26,9 +26,8 @@ Usage:
     success, result = await agent.call_mcp_tool("query_database", {"sql": "SELECT *"})
 """
 
-from typing import TYPE_CHECKING, Any, Optional, Callable
-from dataclasses import dataclass, field
-import json
+from dataclasses import dataclass
+from typing import TYPE_CHECKING, Any, Callable, Optional
 
 if TYPE_CHECKING:
     from ...agent import FormalAgent

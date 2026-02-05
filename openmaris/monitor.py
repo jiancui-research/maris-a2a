@@ -11,6 +11,7 @@ The reference monitor intercepts ALL agent actions and:
 """
 
 from typing import TYPE_CHECKING, Optional
+
 from .action import Action, SendInfoAction, ToolCallAction
 
 if TYPE_CHECKING:
@@ -248,17 +249,17 @@ class BuiltInReferenceMonitor:
                 value = provided_args[arg_name]
 
                 # Type checking
-                if arg_type == int and not isinstance(value, int):
+                if arg_type is int and not isinstance(value, int):
                     return (
                         False,
                         f"Argument '{arg_name}' must be int, got {type(value).__name__}",
                     )
-                elif arg_type == str and not isinstance(value, str):
+                elif arg_type is str and not isinstance(value, str):
                     return (
                         False,
                         f"Argument '{arg_name}' must be str, got {type(value).__name__}",
                     )
-                elif arg_type == list and not isinstance(value, list):
+                elif arg_type is list and not isinstance(value, list):
                     return (
                         False,
                         f"Argument '{arg_name}' must be list, got {type(value).__name__}",

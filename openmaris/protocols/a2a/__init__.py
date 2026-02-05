@@ -1,38 +1,66 @@
 """
 A2A (Agent-to-Agent) Protocol support for OpenMaris.
 
-Implements Google's A2A protocol for agent discovery and task delegation.
-Reference: https://github.com/google/A2A
+Wraps the official a2a-sdk with OpenMaris Reference Monitor integration
+for policy-enforced agent communication.
 
-Features:
-- Agent Card generation from AgentSpec
-- A2A server for exposing agents
-- A2A client for calling other agents with formal verification
-- All inter-agent communication goes through the reference monitor
+Reference: https://github.com/google/A2A
 """
 
-from .agent_card import AgentCard, AgentCapability, generate_agent_card
-from .server import A2AServer
+# SDK types (re-exported for convenience)
+from a2a.types import (
+    AgentCapabilities,
+    AgentCard,
+    AgentSkill,
+    Artifact,
+    DataPart,
+    FilePart,
+    Message,
+    Part,
+    Task,
+    TaskState,
+    TaskStatus,
+    TextPart,
+)
+
+from .agent_card import generate_agent_card
 from .client import (
-    A2AClient,
     A2AAgentBinder,
-    BoundA2AAgent,
+    A2ACallError,
+    A2AClient,
+    FormalA2AClient,
     TaskResult,
     bind_a2a_agents,
 )
 
+# OpenMaris wrappers (add Reference Monitor)
+from .server import A2AServer, FormalAgentExecutor
+
 __all__ = [
-    # Agent Card
+    # SDK types
     "AgentCard",
-    "AgentCapability",
-    "generate_agent_card",
-    # Server
+    "AgentSkill",
+    "AgentCapabilities",
+    "Task",
+    "TaskState",
+    "TaskStatus",
+    "Message",
+    "TextPart",
+    "FilePart",
+    "DataPart",
+    "Part",
+    "Artifact",
+    # OpenMaris server
     "A2AServer",
-    # Client (with formal verification)
+    "FormalAgentExecutor",
+    # OpenMaris client (with formal verification)
     "A2AAgentBinder",
-    "BoundA2AAgent",
-    "bind_a2a_agents",
-    # Legacy client (without formal verification)
-    "A2AClient",
+    "A2ACallError",
+    "FormalA2AClient",
     "TaskResult",
+    "bind_a2a_agents",
+    # Standalone client (without formal verification)
+    "A2AClient",
+    # Agent card generation
+    "generate_agent_card",
 ]

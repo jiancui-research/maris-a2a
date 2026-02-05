@@ -5,8 +5,15 @@ Provides pre-execution validation using MFOTL policies with support for
 A2A and MCP protocols.
 """
 
-from .agent import FormalAgent, AgentSpec, Message, ChatResult
-from .action import Action, SendInfoAction, ToolCallAction, TaskCompleteAction, ReceiveInfoAction
+from .action import (
+    A2AMessageAction,
+    Action,
+    ReceiveInfoAction,
+    SendInfoAction,
+    TaskCompleteAction,
+    ToolCallAction,
+)
+from .agent import AgentSpec, ChatResult, FormalAgent, Message
 from .monitor import BuiltInReferenceMonitor, FormatChecker, PolicyEnforcer
 
 __version__ = "0.1.0"
@@ -23,6 +30,7 @@ __all__ = [
     "ToolCallAction",
     "TaskCompleteAction",
     "ReceiveInfoAction",
+    "A2AMessageAction",
     # Monitor
     "BuiltInReferenceMonitor",
     "FormatChecker",

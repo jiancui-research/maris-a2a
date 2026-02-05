@@ -5,12 +5,12 @@ Provides a framework-agnostic agent with built-in reference monitoring
 and formal verification capabilities.
 """
 
-from dataclasses import dataclass, field
-from typing import Any, Callable, Optional, Union
-import time
 import json
+import time
+from dataclasses import dataclass, field
+from typing import Any, Callable, Optional
 
-from .action import Action, SendInfoAction, ToolCallAction, TaskCompleteAction, ReceiveInfoAction
+from .action import Action, ReceiveInfoAction, SendInfoAction, TaskCompleteAction, ToolCallAction
 from .monitor import BuiltInReferenceMonitor, FormatChecker, PolicyEnforcer
 
 

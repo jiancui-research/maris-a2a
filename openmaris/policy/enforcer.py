@@ -5,11 +5,11 @@ Provides implementations for checking events against MFOTL policies,
 including MonPoly integration and in-memory enforcement.
 """
 
+import os
 import subprocess
 import tempfile
-import os
-from typing import Optional
 from pathlib import Path
+from typing import Optional
 
 from ..monitor import PolicyEnforcer
 from .mfotl import MFOTLPolicy, get_standard_signature

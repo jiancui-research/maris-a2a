@@ -5,8 +5,8 @@ Provides MFOTL policy parsing, validation, and enforcement
 via MonPoly integration.
 """
 
-from .mfotl import MFOTLPolicy, parse_signature, generate_signature
-from .enforcer import MonPolyEnforcer, InMemoryEnforcer
+from .enforcer import InMemoryEnforcer, MonPolyEnforcer
+from .mfotl import MFOTLPolicy, generate_signature, parse_signature
 
 __all__ = [
     "MFOTLPolicy",
