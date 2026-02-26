@@ -30,7 +30,7 @@ class Message:
 
     def to_dict(self) -> dict:
         """Convert to OpenAI-compatible dict format."""
-        d = {"role": self.role, "content": self.content}
+        d: dict[str, Any] = {"role": self.role, "content": self.content}
         if self.name:
             d["name"] = self.name
         if self.tool_call_id:
@@ -428,7 +428,10 @@ class FormalAgent:
                 end = content.find("```", start)
                 content = content[start:end].strip()
 
-            return json.loads(content)
+            parsed = json.loads(content)
+            if isinstance(parsed, dict):
+                return parsed
+            return None
         except json.JSONDecodeError:
             return None
 
@@ -436,10 +439,16 @@ class FormalAgent:
         """Execute action from parsed LLM response."""
         action_name = action_dict.get("action")
         args = action_dict.get("args", {})
+        if not isinstance(action_name, str):
+            return False, "Invalid action format: 'action' must be a string"
+        if not isinstance(args, dict):
+            return False, "Invalid action format: 'args' must be an object"
 
         if action_name == "send_info":
-            to_agent = args.get("to_agent", args.get("to", ""))
-            info = args.get("info", args.get("message", {}))
+            to_agent_raw = args.get("to_agent", args.get("to", ""))
+            to_agent = to_agent_raw if isinstance(to_agent_raw, str) else ""
+            info_raw = args.get("info", args.get("message", {}))
+            info = info_raw if isinstance(info_raw, dict) else {}
             info_type = args.get("info_type", "message")
             return self.send_info(to_agent, info, info_type)
 

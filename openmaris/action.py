@@ -26,7 +26,7 @@ class Action(ABC):
     timestamp: int
     action_type: str = field(init=False)
 
-    def __post_init__(self):
+    def __post_init__(self) -> None:
         self.action_type = self.__class__.__name__.replace("Action", "").lower()
         if not self.action_type:
             self.action_type = "action"
@@ -77,7 +77,7 @@ class SendInfoAction(Action):
     info_type: str = "message"
     info: dict = field(default_factory=dict)
 
-    def __post_init__(self):
+    def __post_init__(self) -> None:
         self.action_type = "send_info"
 
     def to_mfotl(self) -> list[str]:
@@ -116,7 +116,7 @@ class ToolCallAction(Action):
     tool_name: str = ""
     args: dict = field(default_factory=dict)
 
-    def __post_init__(self):
+    def __post_init__(self) -> None:
         self.action_type = self.tool_name
 
     def to_mfotl(self) -> list[str]:
@@ -156,7 +156,7 @@ class TaskCompleteAction(Action):
     summary: str = ""
     success: bool = True
 
-    def __post_init__(self):
+    def __post_init__(self) -> None:
         self.action_type = "task_complete"
 
     def to_mfotl(self) -> list[str]:
@@ -179,7 +179,7 @@ class ReceiveInfoAction(Action):
     info_type: str = "message"
     info: dict = field(default_factory=dict)
 
-    def __post_init__(self):
+    def __post_init__(self) -> None:
         self.action_type = "receive_info"
 
     def to_mfotl(self) -> list[str]:
@@ -202,7 +202,7 @@ class A2AMessageAction(Action):
     task_id: str = ""
     to_agent: str = ""
 
-    def __post_init__(self):
+    def __post_init__(self) -> None:
         self.action_type = "a2a_message"
 
     def to_mfotl(self) -> list[str]:

@@ -463,7 +463,7 @@ class BuiltInReferenceMonitor:
         """Get list of blocked events with reasons"""
         return self.blocked_events.copy()
 
-    def clear(self):
+    def clear(self) -> None:
         """Clear event buffer and blocked events"""
         self.event_buffer.clear()
         self.blocked_events.clear()
@@ -490,7 +490,7 @@ class PolicyEnforcer:
         """
         raise NotImplementedError
 
-    def add_event(self, event: str, timestamp: int):
+    def add_event(self, event: str, timestamp: int) -> None:
         """
         Add event to history (called after action is allowed).
 
