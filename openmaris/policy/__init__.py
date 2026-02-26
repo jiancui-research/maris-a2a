@@ -5,6 +5,14 @@ Provides MFOTL policy parsing, validation, and enforcement
 via MonPoly integration.
 """
 
+from .artifacts import (
+    ActionConfig,
+    ActionDefinition,
+    ActionGenerator,
+    AgentInfo,
+    ToolInfo,
+    extract_message_schemas,
+)
 from .enforcer import InMemoryEnforcer, MonPolyEnforcer
 from .mfotl import MFOTLPolicy, generate_signature, parse_signature
 
@@ -14,4 +22,10 @@ __all__ = [
     "generate_signature",
     "MonPolyEnforcer",
     "InMemoryEnforcer",
+    "ActionGenerator",
+    "ActionDefinition",
+    "ActionConfig",
+    "AgentInfo",
+    "ToolInfo",
+    "extract_message_schemas",
 ]
