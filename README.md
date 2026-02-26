@@ -201,12 +201,17 @@ If any check fails, the action is **blocked before it runs**.
 # A2A server example
 uv run python examples/a2a_server.py
 
-# Multi-agent workflow
+# HospitalGPT (formal_maris_beta port)
+# 1) regenerate formal-compatible YAML/SIG artifacts
+uv run python examples/hospitalgpt.py --generate-artifacts
+# 2) run workflow with policy-enforcement demos (includes blocked actions)
 uv run python examples/hospitalgpt.py
 
 # Basic agent
 uv run python examples/basic_agent.py
 ```
+
+HospitalGPT quickstart: [docs/hospitalgpt_quickstart.md](docs/hospitalgpt_quickstart.md)
 
 ## Development
 
