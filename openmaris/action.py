@@ -8,8 +8,10 @@ All agent behaviors are expressed as typed Actions that can be:
 """
 
 import json
+import re
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
+from typing import Any
 
 
 @dataclass
@@ -45,6 +47,20 @@ class Action(ABC):
             s = str(s)
         return s.replace('"', '\\"').replace('\n', '\\n')
 
+    def _to_mfotl_literal(self, value: Any) -> str:
+        """Convert Python values into MFOTL-safe literals."""
+        if isinstance(value, str):
+            return f'"{self._escape_mfotl_string(value)}"'
+        if isinstance(value, bool):
+            return "true" if value else "false"
+        if isinstance(value, (int, float)):
+            return str(value)
+        if isinstance(value, (list, dict)):
+            return f'"{self._escape_mfotl_string(json.dumps(value))}"'
+        if value is None:
+            return '""'
+        return f'"{self._escape_mfotl_string(str(value))}"'
+
 
 @dataclass
 class SendInfoAction(Action):
@@ -65,11 +81,25 @@ class SendInfoAction(Action):
         self.action_type = "send_info"
 
     def to_mfotl(self) -> list[str]:
-        """Generate MFOTL event for send_info action"""
+        """Generate MFOTL events for send_info action."""
         info_str = self._escape_mfotl_string(json.dumps(self.info))
-        return [
+        events = [
             f'send_info("{self.agent_id}","{self.to_agent}","{self.info_type}","{info_str}")'
         ]
+
+        if isinstance(self.info, dict):
+            message_type = self.info.get("message_type")
+            if isinstance(message_type, str) and message_type:
+                predicate_suffix = re.sub(r"\W+", "_", message_type).strip("_")
+                if predicate_suffix:
+                    arg_values = [f'"{self.agent_id}"', f'"{self.to_agent}"']
+                    for key in sorted(self.info.keys()):
+                        if key == "message_type":
+                            continue
+                        arg_values.append(self._to_mfotl_literal(self.info[key]))
+                    events.append(f'send_{predicate_suffix}({",".join(arg_values)})')
+
+        return events
 
 
 @dataclass
