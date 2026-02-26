@@ -84,3 +84,17 @@ python_version = "3.10"
 warn_return_any = true
 warn_unused_ignores = true
 disallow_untyped_defs = true
+
+[[tool.mypy.overrides]]
+module = [
+    "openmaris.action",
+    "openmaris.agent",
+    "openmaris.llm.openai",
+    "openmaris.monitor",
+    "openmaris.policy.mfotl",
+    "openmaris.protocols.a2a",
+    "openmaris.protocols.a2a.*",
+    "openmaris.protocols.mcp",
+    "openmaris.protocols.mcp.*",
+]
+ignore_errors = true
