@@ -308,3 +308,87 @@ class TestInMemoryEnforcer:
         enforcer.clear()
 
         assert len(enforcer.event_history) == 0
+
+
+from openmaris.agent import AgentSpec
+
+
+class TestGenerateSignatureFromSpec:
+    """Tests for generate_signature_from_spec."""
+
+    def test_tool_actions(self):
+        """Test signature generation from tool actions."""
+        spec = AgentSpec(
+            agent_id="analyst",
+            allowed_actions={
+                "query_patients": {
+                    "type": "tool",
+                    "args": {"condition": str, "limit": {"type": int, "range": [1, 100]}},
+                },
+            },
+        )
+
+        from openmaris.policy import generate_signature_from_spec
+        predicates = generate_signature_from_spec(spec)
+
+        pred_names = {p.name for p in predicates}
+        assert "query_patients" in pred_names
+
+        qp = next(p for p in predicates if p.name == "query_patients")
+        # agent + condition(str) + limit(int)
+        assert qp.arg_types == ["string", "string", "int"]
+
+    def test_send_info_included(self):
+        """Test that send_info generates a predicate."""
+        spec = AgentSpec(
+            agent_id="analyst",
+            allowed_actions={
+                "send_info": {"to_agents": ["supervisor"]},
+            },
+        )
+
+        from openmaris.policy import generate_signature_from_spec
+        predicates = generate_signature_from_spec(spec)
+
+        pred_names = {p.name for p in predicates}
+        assert "send_info" in pred_names
+
+    def test_task_complete_included(self):
+        """Test that task_complete generates a predicate."""
+        spec = AgentSpec(
+            agent_id="analyst",
+            allowed_actions={"task_complete": {}},
+        )
+
+        from openmaris.policy import generate_signature_from_spec
+        predicates = generate_signature_from_spec(spec)
+
+        pred_names = {p.name for p in predicates}
+        assert "task_complete" in pred_names
+
+    def test_empty_spec(self):
+        """Test with empty allowed_actions."""
+        spec = AgentSpec(agent_id="empty")
+
+        from openmaris.policy import generate_signature_from_spec
+        predicates = generate_signature_from_spec(spec)
+
+        assert predicates == []
+
+    def test_mixed_actions(self):
+        """Test spec with tools + send_info + task_complete."""
+        spec = AgentSpec(
+            agent_id="analyst",
+            allowed_actions={
+                "query_patients": {"type": "tool", "args": {"condition": str}},
+                "export_records": {"type": "tool", "args": {"format": str, "limit": {"type": int}}},
+                "send_info": {"to_agents": ["supervisor"]},
+                "task_complete": {},
+            },
+        )
+
+        from openmaris.policy import generate_signature_from_spec
+        predicates = generate_signature_from_spec(spec)
+
+        pred_names = {p.name for p in predicates}
+        assert pred_names == {"query_patients", "export_records", "send_info", "task_complete"}
