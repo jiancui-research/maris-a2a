@@ -1,8 +1,9 @@
 """Tests for reference monitor."""
 
 import pytest
+
+from openmaris.action import SendInfoAction, ToolCallAction
 from openmaris.agent import AgentSpec
-from openmaris.action import SendInfoAction, ToolCallAction, TaskCompleteAction
 from openmaris.monitor import BuiltInReferenceMonitor, FormatChecker
 
 
@@ -147,6 +148,140 @@ class TestBuiltInReferenceMonitor:
 
         assert allowed is False
         assert "disallowed fields" in reason
+
+    def test_send_info_schema_allowed(self):
+        """Test send_info schema validation with typed message."""
+        spec = AgentSpec(
+            agent_id="test_agent",
+            allowed_actions={
+                "send_info": {
+                    "to_agents": ["supervisor"],
+                    "message_schemas": {
+                        "patient_summary": {
+                            "params": {
+                                "patient_id": {"type": str},
+                                "risk_score": {"type": int, "range": [0, 100]},
+                            },
+                            "allow_extra_fields": False,
+                        }
+                    },
+                }
+            },
+        )
+        monitor = BuiltInReferenceMonitor(spec)
+
+        action = SendInfoAction(
+            agent_id="test_agent",
+            timestamp=1000,
+            to_agent="supervisor",
+            info={
+                "message_type": "patient_summary",
+                "patient_id": "p-001",
+                "risk_score": 88,
+            },
+        )
+
+        allowed, reason = monitor.capture_and_log(action)
+
+        assert allowed is True
+        assert reason == "Action allowed"
+
+    def test_send_info_schema_missing_message_type(self):
+        """Test schema validation failure when message_type is missing."""
+        spec = AgentSpec(
+            agent_id="test_agent",
+            allowed_actions={
+                "send_info": {
+                    "to_agents": ["supervisor"],
+                    "message_schemas": {
+                        "patient_summary": {
+                            "params": {"patient_id": {"type": str}},
+                        }
+                    },
+                }
+            },
+        )
+        monitor = BuiltInReferenceMonitor(spec)
+
+        action = SendInfoAction(
+            agent_id="test_agent",
+            timestamp=1000,
+            to_agent="supervisor",
+            info={"patient_id": "p-001"},
+        )
+
+        allowed, reason = monitor.capture_and_log(action)
+
+        assert allowed is False
+        assert "message_type" in reason
+
+    def test_send_info_schema_invalid_field_type(self):
+        """Test schema validation failure for incorrect field types."""
+        spec = AgentSpec(
+            agent_id="test_agent",
+            allowed_actions={
+                "send_info": {
+                    "to_agents": ["supervisor"],
+                    "message_schemas": {
+                        "patient_summary": {
+                            "params": {
+                                "patient_id": {"type": str},
+                                "risk_score": {"type": int},
+                            },
+                        }
+                    },
+                }
+            },
+        )
+        monitor = BuiltInReferenceMonitor(spec)
+
+        action = SendInfoAction(
+            agent_id="test_agent",
+            timestamp=1000,
+            to_agent="supervisor",
+            info={
+                "message_type": "patient_summary",
+                "patient_id": "p-001",
+                "risk_score": "high",
+            },
+        )
+
+        allowed, reason = monitor.capture_and_log(action)
+
+        assert allowed is False
+        assert "risk_score" in reason
+
+    def test_send_info_schema_rejects_extra_fields(self):
+        """Test schema validation failure when extra fields are disallowed."""
+        spec = AgentSpec(
+            agent_id="test_agent",
+            allowed_actions={
+                "send_info": {
+                    "to_agents": ["supervisor"],
+                    "patient_summary": {
+                        "params": {"patient_id": {"type": str}},
+                        "allow_extra_fields": False,
+                    },
+                }
+            },
+        )
+        monitor = BuiltInReferenceMonitor(spec)
+
+        action = SendInfoAction(
+            agent_id="test_agent",
+            timestamp=1000,
+            to_agent="supervisor",
+            info={
+                "message_type": "patient_summary",
+                "patient_id": "p-001",
+                "unexpected": "value",
+            },
+        )
+
+        allowed, reason = monitor.capture_and_log(action)
+
+        assert allowed is False
+        assert "Extra fields" in reason
 
     def test_allowed_tool_call(self, monitor):
         """Test allowed tool call."""

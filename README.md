@@ -16,43 +16,62 @@ uv add "openmaris[all]"
 
 ---
 
+## Quick Start
+
+Use `AgentBuilder` to define an agent in a single fluent chain — permissions, tools,
+LLM config, and policy all in one place:
+
+```python
+from openmaris import AgentBuilder
+
+agent = (
+    AgentBuilder("analyst")
+    .description("Analyzes patient data")
+    .llm("gpt-4o")
+    .tool("query_database",
+          description="Run SQL queries",
+          args={"sql": str, "limit": {"type": int, "range": [1, 1000]}},
+          handler=my_query_fn)
+    .send_to(["coordinator"], allowed_fields=["result", "status"])
+    .complete_task()
+    .build()
+)
+
+# Tools can also be registered after build with the decorator
+@agent.tool
+def summarize(text: str) -> str:
+    return text[:200]
+```
+
+See [`examples/builder_agent.py`](examples/builder_agent.py) for a full runnable example.
+
+---
+
 ## Build an A2A Server
 
 Extend the SDK's `AgentExecutor` with formal verification using `FormalA2AServer`.
 
 ```python
-from openmaris import FormalAgent, AgentSpec
+from openmaris import AgentBuilder
 from openmaris.protocols.a2a import FormalA2AServer
 
-# Step 1: Define what your agent is allowed to do
-spec = AgentSpec(
-    agent_id="analyst",
-    allowed_actions={
-        # Tools this agent can use
-        "query_database": {
-            "type": "tool",
-            "args": {
-                "sql": {"type": str, "required": True},
-                "limit": {"type": int, "range": [1, 1000]},
-            },
-        },
-        # Who this agent can message
-        "send_info": {
-            "to_agents": ["coordinator"],
-            "allowed_fields": ["result", "status", "error"],
-        },
-    }
+agent = (
+    AgentBuilder("analyst")
+    .llm("gpt-4o")
+    .tool("query_database",
+          description="Run SQL queries",
+          args={
+              "sql": {"type": str, "required": True},
+              "limit": {"type": int, "range": [1, 1000]},
+          })
+    .send_to(["coordinator"], allowed_fields=["result", "status", "error"])
+    .build()
 )
 
-# Step 2: Create FormalAgent (has Reference Monitor built-in)
-agent = FormalAgent(spec=spec, llm_config={"model": "gpt-4o"})
-
-# Step 3: Register your tools
 @agent.tool
 def query_database(sql: str, limit: int = 100):
     return {"rows": [...], "count": limit}
 
-# Step 4: Expose as A2A server
 server = FormalA2AServer(agent, host="0.0.0.0", port=8001)
 server.run()
 ```
@@ -88,29 +107,19 @@ A2A Request
 Call remote A2A agents with policy enforcement using `FormalA2AClient`.
 
 ```python
-from openmaris import FormalAgent, AgentSpec
+from openmaris import AgentBuilder
 from openmaris.protocols.a2a import A2AAgentBinder
 
-# Step 1: Define what your client is allowed to do
-spec = AgentSpec(
-    agent_id="coordinator",
-    allowed_actions={
-        # Which remote agents this client can call
-        "send_info": {
-            "to_agents": ["analyst", "reporter"],
-            "allowed_fields": ["task", "input", "priority"],
-        },
-    }
+agent = (
+    AgentBuilder("coordinator")
+    .llm("gpt-4o")
+    .send_to(["analyst", "reporter"], allowed_fields=["task", "input", "priority"])
+    .build()
 )
 
-# Step 2: Create FormalAgent
-agent = FormalAgent(spec=spec, llm_config={"model": "gpt-4o"})
-
-# Step 3: Connect to remote A2A agents (returns FormalA2AClient instances)
 binder = A2AAgentBinder(agent)
 analyst = await binder.bind_agent("http://localhost:8001", alias="analyst")
 
-# Step 4: Call remote agent
 success, result = await analyst.send_task(
     "Analyze Q4 sales data",
     input_data={"quarter": "Q4", "year": 2024}
@@ -142,20 +151,16 @@ analyst.send_task("Analyze data", input_data={...})
 Your agent can also use external tools via MCP protocol, with policy enforcement.
 
 ```python
-from openmaris import FormalAgent, AgentSpec
+from openmaris import AgentBuilder
 from openmaris.protocols.mcp import MCPToolBinder
 
-spec = AgentSpec(
-    agent_id="analyst",
-    allowed_actions={
-        "read_file": {"type": "tool", "args": {"path": str}},
-        "search_web": {"type": "tool", "args": {"query": str}},
-    }
+agent = (
+    AgentBuilder("analyst")
+    .tool("read_file", args={"path": str})
+    .tool("search_web", args={"query": str})
+    .build()
 )
 
-agent = FormalAgent(spec=spec, llm_config={...})
-
-# Connect to MCP server
 binder = MCPToolBinder(agent)
 await binder.bind_stdio_server("python", ["my_mcp_server.py"])
 
@@ -226,18 +231,26 @@ uv run python examples/mfotl_policy_demo.py
 ## Examples
 
 ```bash
+# Builder API (recommended starting point)
+uv run python examples/builder_agent.py
+
 # MFOTL policy demo (allow/block behavior)
 uv run python examples/mfotl_policy_demo.py
 
 # A2A server example
 uv run python examples/a2a_server.py
 
-# Multi-agent workflow
+# HospitalGPT (formal_maris_beta port)
+# 1) regenerate formal-compatible YAML/SIG artifacts
+uv run python examples/hospitalgpt.py --generate-artifacts
+# 2) run workflow with policy-enforcement demos (includes blocked actions)
 uv run python examples/hospitalgpt.py
 
-# Basic agent
+# Basic agent (manual AgentSpec construction)
 uv run python examples/basic_agent.py
 ```
+
+HospitalGPT quickstart: [docs/hospitalgpt_quickstart.md](docs/hospitalgpt_quickstart.md)
 
 ## Development
 

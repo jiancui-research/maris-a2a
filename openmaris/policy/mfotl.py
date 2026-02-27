@@ -70,7 +70,7 @@ class MFOTLPolicy:
     predicates: list[Predicate] = field(default_factory=list)
     name: str = "policy"
 
-    def __post_init__(self):
+    def __post_init__(self) -> None:
         """Parse formula and extract predicates."""
         self.formula = self._clean_formula(self.formula)
 

@@ -10,7 +10,7 @@ The reference monitor intercepts ALL agent actions and:
 6. Returns allow/block decision
 """
 
-from typing import TYPE_CHECKING, Optional
+from typing import TYPE_CHECKING, Any, Optional
 
 from .action import Action, SendInfoAction, ToolCallAction
 
@@ -165,6 +165,7 @@ class BuiltInReferenceMonitor:
 
         Checks:
         - to_agent is in allowed to_agents list
+        - message schemas (if defined)
         - Only allowed_fields are sent
         - No blocked_fields are sent
 
@@ -183,6 +184,59 @@ class BuiltInReferenceMonitor:
                     False,
                     f"Cannot send to '{action.to_agent}' (allowed: {allowed_recipients})",
                 )
+
+        # If message schemas are configured, enforce schema checks first.
+        schemas = self._extract_message_schemas(action_spec)
+        if schemas:
+            info = action.info
+            if not isinstance(info, dict):
+                return False, "Message must be a dict when message schemas are enforced"
+
+            message_type = info.get("message_type")
+            if not isinstance(message_type, str) or not message_type:
+                return (
+                    False,
+                    f"Missing 'message_type' field. Available types: {sorted(schemas.keys())}",
+                )
+
+            if message_type not in schemas:
+                return (
+                    False,
+                    f"Invalid message_type '{message_type}'. Available: {sorted(schemas.keys())}",
+                )
+
+            schema = schemas[message_type]
+            required_fields = schema.get("params", schema.get("required_fields", {}))
+            optional_fields = schema.get("optional_fields", {})
+
+            if not isinstance(required_fields, dict):
+                return False, "Message schema 'params' must be a dict"
+            if not isinstance(optional_fields, dict):
+                return False, "Message schema 'optional_fields' must be a dict"
+
+            for field_name, field_spec in required_fields.items():
+                if field_name not in info:
+                    return (
+                        False,
+                        f"Missing required field '{field_name}' for message_type '{message_type}'",
+                    )
+                valid, error = self._validate_schema_field(field_name, info[field_name], field_spec)
+                if not valid:
+                    return False, error
+
+            for field_name, field_spec in optional_fields.items():
+                if field_name in info:
+                    valid, error = self._validate_schema_field(field_name, info[field_name], field_spec)
+                    if not valid:
+                        return False, error
+
+            if not schema.get("allow_extra_fields", True):
+                allowed = set(required_fields.keys()) | set(optional_fields.keys()) | {"message_type"}
+                extra_fields = set(info.keys()) - allowed
+                if extra_fields:
+                    return False, f"Extra fields not allowed: {extra_fields}"
+
+            return True, ""
 
         # Check fields in message
         info = action.info
@@ -208,6 +262,114 @@ class BuiltInReferenceMonitor:
                     return False, f"Attempting to send disallowed fields: {violations}"
 
         return True, ""
+
+    def _extract_message_schemas(self, action_spec: dict) -> dict[str, dict[str, Any]]:
+        """
+        Extract send_info message schemas from action spec.
+
+        Supports:
+        - Old format: {"message_schemas": {...}}
+        - New format: schemas directly nested under send_info action
+        """
+        if not isinstance(action_spec, dict):
+            return {}
+
+        if "message_schemas" in action_spec:
+            nested_schemas = action_spec.get("message_schemas", {})
+            return nested_schemas if isinstance(nested_schemas, dict) else {}
+
+        reserved_fields = {"to_agents", "allowed_fields", "blocked_fields"}
+        extracted_schemas: dict[str, dict[str, Any]] = {}
+        for key, value in action_spec.items():
+            if key in reserved_fields:
+                continue
+            if isinstance(value, dict) and (
+                "params" in value or "required_fields" in value or "description" in value
+            ):
+                extracted_schemas[key] = value
+
+        return extracted_schemas
+
+    def _validate_schema_field(self, field_name: str, value: Any, field_spec: Any) -> tuple[bool, str]:
+        """
+        Validate a field value against message schema constraints.
+        """
+        spec = field_spec if isinstance(field_spec, dict) else {"type": field_spec}
+        field_type = self._resolve_schema_type(spec.get("type"))
+
+        if field_type is not None and not isinstance(value, field_type):
+            expected = field_type.__name__
+            return False, f"Field '{field_name}' expected {expected}, got {type(value).__name__}"
+
+        if "enum" in spec and value not in spec["enum"]:
+            return False, f"Field '{field_name}' must be one of {spec['enum']}"
+
+        if isinstance(value, str):
+            min_length = spec.get("min_length")
+            max_length = spec.get("max_length")
+            if min_length is not None and len(value) < min_length:
+                return False, f"Field '{field_name}' shorter than min_length={min_length}"
+            if max_length is not None and len(value) > max_length:
+                return False, f"Field '{field_name}' longer than max_length={max_length}"
+
+        if isinstance(value, (int, float)):
+            if "range" in spec:
+                min_val, max_val = spec["range"]
+                if not (min_val <= value <= max_val):
+                    return False, f"Field '{field_name}' out of range [{min_val}, {max_val}]"
+            min_val = spec.get("min")
+            max_val = spec.get("max")
+            if min_val is not None and value < min_val:
+                return False, f"Field '{field_name}' smaller than min={min_val}"
+            if max_val is not None and value > max_val:
+                return False, f"Field '{field_name}' larger than max={max_val}"
+
+        if isinstance(value, list):
+            min_length = spec.get("min_length")
+            max_length = spec.get("max_length")
+            if min_length is not None and len(value) < min_length:
+                return False, f"Field '{field_name}' shorter than min_length={min_length}"
+            if max_length is not None and len(value) > max_length:
+                return False, f"Field '{field_name}' longer than max_length={max_length}"
+
+            item_spec = spec.get("items")
+            if item_spec is not None:
+                for index, item in enumerate(value):
+                    valid, error = self._validate_schema_field(
+                        f"{field_name}[{index}]",
+                        item,
+                        {"type": item_spec},
+                    )
+                    if not valid:
+                        return False, error
+
+        return True, ""
+
+    def _resolve_schema_type(self, type_spec: Any) -> Optional[type]:
+        """
+        Resolve schema type declarations to Python types.
+        """
+        if isinstance(type_spec, type):
+            return type_spec
+
+        if isinstance(type_spec, str):
+            type_map: dict[str, type] = {
+                "str": str,
+                "string": str,
+                "int": int,
+                "integer": int,
+                "float": float,
+                "number": float,
+                "bool": bool,
+                "boolean": bool,
+                "list": list,
+                "array": list,
+                "dict": dict,
+                "object": dict,
+            }
+            return type_map.get(type_spec.lower())
+
+        return None
 
     def _validate_argument_types(self, action: ToolCallAction) -> tuple[bool, str]:
         """
@@ -301,7 +463,7 @@ class BuiltInReferenceMonitor:
         """Get list of blocked events with reasons"""
         return self.blocked_events.copy()
 
-    def clear(self):
+    def clear(self) -> None:
         """Clear event buffer and blocked events"""
         self.event_buffer.clear()
         self.blocked_events.clear()
@@ -328,7 +490,7 @@ class PolicyEnforcer:
         """
         raise NotImplementedError
 
-    def add_event(self, event: str, timestamp: int):
+    def add_event(self, event: str, timestamp: int) -> None:
         """
         Add event to history (called after action is allowed).
 

@@ -1,12 +1,10 @@
 """Tests for action types."""
 
-import pytest
 from openmaris.action import (
-    Action,
-    SendInfoAction,
-    ToolCallAction,
-    TaskCompleteAction,
     ReceiveInfoAction,
+    SendInfoAction,
+    TaskCompleteAction,
+    ToolCallAction,
 )
 
 
@@ -42,6 +40,25 @@ class TestSendInfoAction:
         mfotl = action.to_mfotl()
         assert len(mfotl) == 1
         assert mfotl[0].startswith('send_info("agent1","agent2","message",')
+
+    def test_to_mfotl_typed_message_predicate(self):
+        """Test typed predicate generation when message_type is provided."""
+        action = SendInfoAction(
+            agent_id="agent1",
+            timestamp=1000,
+            to_agent="agent2",
+            info={
+                "message_type": "patient_summary",
+                "patient_id": "p-001",
+                "risk_score": 88,
+            },
+        )
+
+        mfotl = action.to_mfotl()
+
+        assert len(mfotl) == 2
+        assert mfotl[0].startswith('send_info("agent1","agent2","message",')
+        assert mfotl[1] == 'send_patient_summary("agent1","agent2","p-001",88)'
 
     def test_mfotl_escaping(self):
         """Test string escaping in MFOTL output."""
