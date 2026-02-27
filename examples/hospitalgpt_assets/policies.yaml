@@ -1,0 +1,10 @@
+# HospitalGPT policy set (OpenMaris port)
+# Mirrors formal_maris_beta intent for outreach freshness.
+
+sig_file: hospitalgpt.sig
+
+policies:
+  - name: outreach_requires_recent_query
+    formula: |
+      send_outreach_messages(agent, message_template, patients) IMPLIES (EXISTS analyst, condition, max_age, min_age. ONCE[0,3600] get_patients_by_condition(analyst, condition, max_age, min_age))
+    action: block

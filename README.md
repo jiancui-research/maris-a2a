@@ -209,12 +209,17 @@ uv run python examples/builder_agent.py
 # A2A server example
 uv run python examples/a2a_server.py
 
-# Multi-agent workflow
+# HospitalGPT (formal_maris_beta port)
+# 1) regenerate formal-compatible YAML/SIG artifacts
+uv run python examples/hospitalgpt.py --generate-artifacts
+# 2) run workflow with policy-enforcement demos (includes blocked actions)
 uv run python examples/hospitalgpt.py
 
 # Basic agent (manual AgentSpec construction)
 uv run python examples/basic_agent.py
 ```
+
+HospitalGPT quickstart: [docs/hospitalgpt_quickstart.md](docs/hospitalgpt_quickstart.md)
 
 ## Development
 
