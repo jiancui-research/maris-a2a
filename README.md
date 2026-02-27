@@ -193,11 +193,42 @@ The Reference Monitor validates **before** execution:
 
 If any check fails, the action is **blocked before it runs**.
 
+### Temporal Policies with MFOTL
+
+Beyond per-action checks, OpenMaris supports **MFOTL (Metric First-Order Temporal Logic)** policies for constraints that span time — e.g., "data exports require a recent query" or "max 10 API calls per minute."
+
+```python
+from openmaris.policy import InMemoryEnforcer, MFOTLPolicy, generate_signature_from_spec
+
+# Generate MFOTL signature from your agent's spec
+predicates = generate_signature_from_spec(spec)
+
+# Define temporal rules
+enforcer = InMemoryEnforcer(rules=[
+    {"type": "requires_predecessor", "event": "export_records",
+     "predecessor": "query_patients", "window": 300},
+    {"type": "rate_limit", "event": "export_records",
+     "max_count": 10, "window": 60},
+])
+
+# Attach to agent — violations are blocked before execution
+agent = FormalAgent(spec=spec, llm_config={...}, policy_enforcer=enforcer)
+```
+
+See the [MFOTL Quickstart Guide](docs/mfotl_quickstart.md) for the full walkthrough, or run the demo:
+
+```bash
+uv run python examples/mfotl_policy_demo.py
+```
+
 ---
 
 ## Examples
 
 ```bash
+# MFOTL policy demo (allow/block behavior)
+uv run python examples/mfotl_policy_demo.py
+
 # A2A server example
 uv run python examples/a2a_server.py
 
