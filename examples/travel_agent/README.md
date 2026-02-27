@@ -1,118 +1,123 @@
 # Travel Agent Example (A2A + MCP)
 
-A distributed multi-agent travel booking system demonstrating OpenMaris with both A2A and MCP protocols.
+Travel booking scenario showing how OpenMaris policies constrain:
 
-## Architecture
+- MCP-style tool access (customer and booking data)
+- A2A delegation between coordinator and specialist agents
+- MFOTL audit logging for allowed/blocked actions
 
+## Quickstart (Runnable)
+
+From the repository root, run a deterministic travel-data smoke test:
+
+```bash
+PYTHONPATH=. python3 - <<'PY'
+from examples.travel_agent.common import get_customer, search_flights, search_hotels
+
+print(get_customer("C001")["customer"]["name"])
+print(search_flights("NYC", "Paris")["count"])
+print(search_hotels("Paris", 200)["count"])
+PY
 ```
-┌─────────────────────────────────────────────────────────────────┐
-│                    MCP Server (:10000)                          │
-│  Tools: search_flights, book_flight, search_hotels, book_hotel  │
-└─────────────────────────────────────────────────────────────────┘
-                    │                              │
-                    │ MCP Protocol                 │ MCP Protocol
-                    ▼                              ▼
-┌─────────────────────────┐        ┌─────────────────────────┐
-│  Flight Agent (:8001)   │        │  Hotel Agent (:8002)    │
-│  ├─ MCPToolBinder       │        │  ├─ MCPToolBinder       │
-│  └─ A2AServer           │        │  └─ A2AServer           │
-└─────────────────────────┘        └─────────────────────────┘
-                    ▲                              ▲
-                    │ A2A Protocol (HTTP)          │
-                    └──────────────┬───────────────┘
-                                   │
-┌─────────────────────────────────────────────────────────────────┐
-│                     Coordinator (:8000)                          │
-│  └─ A2AAgentBinder + Reference Monitor                          │
-└─────────────────────────────────────────────────────────────────┘
+
+Expected output:
+
+```text
+John Doe
+2
+2
+```
+
+For a runnable end-to-end OpenMaris protocol walkthrough (A2A + MCP concepts), use:
+
+```bash
+PYTHONPATH=. python3 examples/protocol_native.py
+```
+
+## Architecture and Core Concepts
+
+| Concept | In this example |
+|---|---|
+| OpenMaris | Reference Monitor validates actions before execution |
+| MFOTL | Event logs are produced for allowed actions and policy auditing |
+| A2A | Coordinator delegates tasks to remote flight/hotel agents |
+| MCP | Coordinator/agents consume tools exposed by MCP servers |
+
+Intended distributed topology:
+
+```text
+MCP Server (:10000)
+  - get_customer
+  - list_customers
+
+Flight Agent A2A Server (:8001) <--- Coordinator (client/orchestrator) ---> Hotel Agent A2A Server (:8002)
 ```
 
 ## Files
 
-| File | Description |
-|------|-------------|
-| `mcp_server.py` | MCP server providing travel tools |
-| `flight_agent.py` | Flight booking agent (A2A server + MCP client) |
-| `hotel_agent.py` | Hotel booking agent (A2A server + MCP client) |
-| `coordinator.py` | Coordinator that delegates to remote agents |
-| `common.py` | Shared database and utilities |
-| `demo.py` | Simple in-process demo (no servers needed) |
+| File | Purpose |
+|---|---|
+| `common.py` | In-memory travel/customer datasets and pure helper functions |
+| `mcp_server.py` | MCP server exposing customer tools |
+| `flight_agent.py` | A2A flight-service agent |
+| `hotel_agent.py` | A2A hotel-service agent |
+| `coordinator.py` | MCP + A2A orchestrator |
+| `demo.py` | Single-process architecture walkthrough |
 
-## Quick Start
+## Current Limitations
 
-### Option 1: Simple Demo (No Servers)
+- `demo.py` currently raises a tool-registration mismatch (`get_customer_tool` vs `get_customer`) before completing.
+- The distributed scripts require optional protocol dependencies (`a2a-sdk`, `mcp`) installed via project extras.
 
-```bash
-uv run python examples/travel_agent/demo.py
-```
+## Distributed Run Commands
 
-### Option 2: Full Distributed Setup
-
-Run each command in a separate terminal:
+Run each in a separate terminal from repo root after installing extras (`uv sync --all-extras`):
 
 ```bash
-# Terminal 1: MCP Server (provides travel tools)
 uv run python examples/travel_agent/mcp_server.py
-
-# Terminal 2: Flight Agent (A2A server)
 uv run python examples/travel_agent/flight_agent.py
-
-# Terminal 3: Hotel Agent (A2A server)
 uv run python examples/travel_agent/hotel_agent.py
-
-# Terminal 4: Coordinator (sends tasks to agents)
 uv run python examples/travel_agent/coordinator.py
 ```
 
-## How It Works
+Expected startup indicators include:
 
-### 1. MCP Server
-Exposes travel tools that agents can call:
-- `search_flights(origin, destination, date)`
-- `book_flight(flight_id, passenger_name)`
-- `search_hotels(city, max_price)`
-- `book_hotel(hotel_id, guest_name, nights)`
+- MCP server: `Customer Database MCP Server`
+- Flight agent: `Flight Agent - A2A Server`
+- Hotel agent: `Hotel Agent - A2A Server`
+- Coordinator: `Coordinator Agent - MCP Client + A2A Client`
 
-### 2. Flight/Hotel Agents
-Each agent:
-- Binds MCP tools via `MCPToolBinder`
-- Runs as A2A server via `A2AServer`
-- Validates all tool calls through Reference Monitor
+## Example Outcomes
 
-### 3. Coordinator
-- Discovers remote agents via A2A Agent Cards
-- Binds agents via `A2AAgentBinder`
-- Validates all outgoing messages before sending
-- Delegates tasks to specialized agents
+When policy checks pass:
 
-## Key Concepts Demonstrated
+- customer lookup returns customer profile by `customer_id`
+- flight/hotel search returns filtered options
+- booking returns confirmation ids and totals
 
-| Concept | Where |
-|---------|-------|
-| MCP tool exposure | `mcp_server.py` |
-| MCP tool binding | `flight_agent.py`, `hotel_agent.py` |
-| A2A server | `flight_agent.py`, `hotel_agent.py` |
-| A2A client | `coordinator.py` |
-| Reference Monitor validation | All agents |
-| Policy enforcement | `coordinator.py` (blocked actions demo) |
+When policy checks fail, actions are blocked before execution:
 
-## Communication Flow
+- disallowed recipients (for example `hacker_agent`)
+- blocked fields (for example `credit_card`, `ssn`)
+- out-of-range arguments (for example `max_price > 1000`)
 
+## Development and Testing
+
+From repository root:
+
+```bash
+uv sync --all-extras
+uv run pytest tests/
+uv run ruff check openmaris/
+uv run mypy openmaris/
 ```
-1. Coordinator: "Search flights NYC → Paris"
-       │
-       ▼ (Reference Monitor validates)
-2. A2AAgentBinder: ALLOWED → HTTP POST to Flight Agent
-       │
-       ▼
-3. Flight Agent receives task
-       │
-       ▼ (Reference Monitor validates)
-4. MCPToolBinder: ALLOWED → calls MCP server
-       │
-       ▼
-5. MCP Server: executes search_flights()
-       │
-       ▼
-6. Result flows back: MCP → Flight Agent → A2A → Coordinator
-```
+
+## Contributing
+
+Contribution workflow and coding standards: [CONTRIBUTING.md](../../CONTRIBUTING.md)
+
+## Policy and Safety Caveats
+
+- This example uses mock travel and customer data only.
+- Passing policy checks in demos does not imply production security/compliance readiness.
+- Keep sensitive fields blocked and validate message schemas for real deployments.
