@@ -14,6 +14,7 @@ from .action import (
     ToolCallAction,
 )
 from .agent import AgentSpec, ChatResult, FormalAgent, Message
+from .builder import AgentBuilder
 from .monitor import BuiltInReferenceMonitor, FormatChecker, PolicyEnforcer
 from .policy import ActionConfig, ActionDefinition, ActionGenerator
 
@@ -25,6 +26,8 @@ __all__ = [
     "AgentSpec",
     "Message",
     "ChatResult",
+    # Builder
+    "AgentBuilder",
     # Actions
     "Action",
     "SendInfoAction",

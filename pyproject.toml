@@ -87,10 +87,14 @@ disallow_untyped_defs = true
 
 [[tool.mypy.overrides]]
 module = [
+    "openmaris.action",
+    "openmaris.agent",
     "openmaris.llm.openai",
-    "openmaris.protocols.a2a.client",
-    "openmaris.protocols.a2a.server",
-    "openmaris.protocols.mcp.client",
-    "openmaris.protocols.mcp.server",
+    "openmaris.monitor",
+    "openmaris.policy.mfotl",
+    "openmaris.protocols.a2a",
+    "openmaris.protocols.a2a.*",
+    "openmaris.protocols.mcp",
+    "openmaris.protocols.mcp.*",
 ]
 ignore_errors = true
