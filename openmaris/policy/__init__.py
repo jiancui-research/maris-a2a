@@ -14,12 +14,13 @@ from .artifacts import (
     extract_message_schemas,
 )
 from .enforcer import InMemoryEnforcer, MonPolyEnforcer
-from .mfotl import MFOTLPolicy, generate_signature, parse_signature
+from .mfotl import MFOTLPolicy, generate_signature, generate_signature_from_spec, parse_signature
 
 __all__ = [
     "MFOTLPolicy",
     "parse_signature",
     "generate_signature",
+    "generate_signature_from_spec",
     "MonPolyEnforcer",
     "InMemoryEnforcer",
     "ActionGenerator",

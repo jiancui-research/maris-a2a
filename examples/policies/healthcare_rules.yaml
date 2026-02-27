@@ -1,0 +1,31 @@
+# Healthcare Policy Rules
+#
+# These rules enforce temporal constraints on agent actions.
+# Used with InMemoryEnforcer for lightweight enforcement.
+
+rules:
+  # Data Accuracy: Must query patient data before exporting it.
+  # MFOTL equivalent:
+  #   ALWAYS (export_records(agent, fmt, limit)
+  #           IMPLIES ONCE[0,300] query_patients(agent, condition, limit))
+  - type: requires_predecessor
+    event: export_records
+    predecessor: query_patients
+    window: 300  # 5 minutes
+
+  # Data Minimization: Must query patient data before sending to others.
+  # MFOTL equivalent:
+  #   ALWAYS (send_info(from, to, type, data)
+  #           IMPLIES ONCE[0,300] query_patients(from, condition, limit))
+  - type: requires_predecessor
+    event: send_info
+    predecessor: query_patients
+    window: 300  # 5 minutes
+
+  # Rate Limiting: Max 10 exports per minute to prevent bulk exfiltration.
+  # MFOTL equivalent:
+  #   count within window check
+  - type: rate_limit
+    event: export_records
+    max_count: 10
+    window: 60  # 1 minute

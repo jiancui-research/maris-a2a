@@ -5,9 +5,14 @@ Provides parsing, validation, and generation of MFOTL formulas
 and signatures for policy definition.
 """
 
+from __future__ import annotations
+
 import re
 from dataclasses import dataclass, field
-from typing import Optional
+from typing import TYPE_CHECKING, Optional
+
+if TYPE_CHECKING:
+    from ..agent import AgentSpec
 
 
 @dataclass
@@ -225,3 +230,47 @@ STANDARD_PREDICATES = [
 def get_standard_signature() -> str:
     """Get standard signature including all built-in predicates."""
     return generate_signature(STANDARD_PREDICATES)
+
+
+def generate_signature_from_spec(spec: AgentSpec) -> list[Predicate]:
+    """
+    Generate MFOTL predicates from an AgentSpec.
+
+    Introspects allowed_actions to create typed predicates suitable
+    for MFOTL signature files.
+
+    Args:
+        spec: AgentSpec defining agent permissions
+
+    Returns:
+        List of Predicate objects
+    """
+    type_map = {str: "string", int: "int", float: "float", bool: "int"}
+    predicates = []
+
+    for action_name, action_spec in spec.allowed_actions.items():
+        if action_name == "send_info":
+            predicates.append(
+                Predicate("send_info", ["string", "string", "string", "string"])
+            )
+        elif action_name == "task_complete":
+            predicates.append(
+                Predicate("task_complete", ["string", "string", "int"])
+            )
+        elif action_name == "receive_info":
+            predicates.append(
+                Predicate("receive_info", ["string", "string", "string", "string"])
+            )
+        else:
+            # Tool action: agent_id + each arg
+            arg_types = ["string"]  # agent_id is always first
+            args = action_spec.get("args", {})
+            for _arg_name, arg_type_spec in args.items():
+                if isinstance(arg_type_spec, dict):
+                    py_type = arg_type_spec.get("type", str)
+                else:
+                    py_type = arg_type_spec
+                arg_types.append(type_map.get(py_type, "string"))
+            predicates.append(Predicate(action_name, arg_types))
+
+    return predicates
