@@ -5,9 +5,14 @@ Provides parsing, validation, and generation of MFOTL formulas
 and signatures for policy definition.
 """
 
+from __future__ import annotations
+
 import re
 from dataclasses import dataclass, field
-from typing import Optional
+from typing import TYPE_CHECKING, Optional
+
+if TYPE_CHECKING:
+    from ..agent import AgentSpec
 
 
 @dataclass
@@ -227,7 +232,7 @@ def get_standard_signature() -> str:
     return generate_signature(STANDARD_PREDICATES)
 
 
-def generate_signature_from_spec(spec: "AgentSpec") -> list[Predicate]:
+def generate_signature_from_spec(spec: AgentSpec) -> list[Predicate]:
     """
     Generate MFOTL predicates from an AgentSpec.
 
@@ -240,8 +245,6 @@ def generate_signature_from_spec(spec: "AgentSpec") -> list[Predicate]:
     Returns:
         List of Predicate objects
     """
-    from ..agent import AgentSpec  # noqa: F811 — runtime import to avoid circular
-
     type_map = {str: "string", int: "int", float: "float", bool: "int"}
     predicates = []
 

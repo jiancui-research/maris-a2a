@@ -1,7 +1,7 @@
 """Tests for policy enforcement."""
 
-import pytest
-from openmaris.policy import MFOTLPolicy, InMemoryEnforcer, parse_signature, generate_signature
+from openmaris.agent import AgentSpec
+from openmaris.policy import InMemoryEnforcer, MFOTLPolicy, generate_signature, parse_signature
 from openmaris.policy.mfotl import Predicate
 
 
@@ -308,9 +308,6 @@ class TestInMemoryEnforcer:
         enforcer.clear()
 
         assert len(enforcer.event_history) == 0
-
-
-from openmaris.agent import AgentSpec
 
 
 class TestGenerateSignatureFromSpec:

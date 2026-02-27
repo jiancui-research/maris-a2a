@@ -19,7 +19,7 @@ Run with:
     uv run python examples/mfotl_policy_demo.py
 """
 
-from openmaris import FormalAgent, AgentSpec
+from openmaris import AgentSpec, FormalAgent
 from openmaris.policy import InMemoryEnforcer, MFOTLPolicy, generate_signature_from_spec
 from openmaris.policy.mfotl import generate_signature
 
