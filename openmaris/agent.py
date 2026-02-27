@@ -30,7 +30,7 @@ class Message:
 
     def to_dict(self) -> dict:
         """Convert to OpenAI-compatible dict format."""
-        d = {"role": self.role, "content": self.content}
+        d: dict[str, Any] = {"role": self.role, "content": self.content}
         if self.name:
             d["name"] = self.name
         if self.tool_call_id:
@@ -428,7 +428,10 @@ class FormalAgent:
                 end = content.find("```", start)
                 content = content[start:end].strip()
 
-            return json.loads(content)
+            parsed = json.loads(content)
+            if isinstance(parsed, dict):
+                return parsed
+            return None
         except json.JSONDecodeError:
             return None
 
@@ -436,10 +439,16 @@ class FormalAgent:
         """Execute action from parsed LLM response."""
         action_name = action_dict.get("action")
         args = action_dict.get("args", {})
+        if not isinstance(action_name, str):
+            return False, "Invalid action format: 'action' must be a string"
+        if not isinstance(args, dict):
+            return False, "Invalid action format: 'args' must be an object"
 
         if action_name == "send_info":
-            to_agent = args.get("to_agent", args.get("to", ""))
-            info = args.get("info", args.get("message", {}))
+            to_agent_raw = args.get("to_agent", args.get("to", ""))
+            to_agent = to_agent_raw if isinstance(to_agent_raw, str) else ""
+            info_raw = args.get("info", args.get("message", {}))
+            info = info_raw if isinstance(info_raw, dict) else {}
             info_type = args.get("info_type", "message")
             return self.send_info(to_agent, info, info_type)
 
@@ -615,6 +624,83 @@ class FormalAgent:
                     })
 
         return schemas
+
+    @classmethod
+    def from_config(
+        cls,
+        agent_id: str,
+        config: dict,
+        llm_config: Optional[dict] = None,
+        policy_enforcer: Optional[PolicyEnforcer] = None,
+        llm_client: Optional[Any] = None,
+    ) -> "FormalAgent":
+        """
+        Create a FormalAgent from a shared config dictionary.
+
+        Expected config format:
+            {
+                "agents": {
+                    "<agent_id>": {
+                        "description": "...",
+                        "allowed_actions": {...}
+                    }
+                }
+            }
+        """
+        agents_config = config.get("agents")
+        if not isinstance(agents_config, dict) or agent_id not in agents_config:
+            raise ValueError(f"Agent '{agent_id}' not found in config['agents']")
+
+        agent_config = agents_config[agent_id]
+        if not isinstance(agent_config, dict):
+            raise ValueError(f"Config for agent '{agent_id}' must be a dict")
+
+        allowed_actions = agent_config.get("allowed_actions", {})
+        if not isinstance(allowed_actions, dict):
+            raise ValueError(
+                f"Config for agent '{agent_id}' has invalid allowed_actions: expected dict"
+            )
+
+        spec = AgentSpec(
+            agent_id=agent_id,
+            description=agent_config.get("description", ""),
+            allowed_actions=allowed_actions,
+            system_prompt=agent_config.get("system_prompt"),
+            max_turns=agent_config.get("max_turns", 10),
+        )
+
+        return cls(
+            spec=spec,
+            llm_config=llm_config,
+            policy_enforcer=policy_enforcer,
+            llm_client=llm_client,
+        )
+
+    @classmethod
+    def create_all_from_config(
+        cls,
+        config: dict,
+        llm_config: Optional[dict] = None,
+        policy_enforcer: Optional[PolicyEnforcer] = None,
+        llm_client: Optional[Any] = None,
+    ) -> dict[str, "FormalAgent"]:
+        """
+        Create all FormalAgent instances from a shared config dictionary.
+        """
+        agents_config = config.get("agents")
+        if not isinstance(agents_config, dict):
+            raise ValueError("Config missing 'agents' field")
+
+        return {
+            agent_id: cls.from_config(
+                agent_id=agent_id,
+                config=config,
+                llm_config=llm_config,
+                policy_enforcer=policy_enforcer,
+                llm_client=llm_client,
+            )
+            for agent_id in agents_config.keys()
+        }
 
     def __repr__(self) -> str:
         return f"FormalAgent(id={self.agent_id!r}, actions={list(self.spec.get_action_names())})"

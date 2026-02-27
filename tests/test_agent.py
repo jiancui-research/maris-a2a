@@ -1,7 +1,8 @@
 """Tests for FormalAgent."""
 
 import pytest
-from openmaris import FormalAgent, AgentSpec, Message, ChatResult
+
+from openmaris import AgentSpec, ChatResult, FormalAgent, Message
 from openmaris.llm import MockLLMClient
 
 
@@ -284,6 +285,54 @@ class TestFormalAgent:
         # Should have query_data schema (OpenAI function format)
         assert len(schemas) > 0
         assert any(s.get("function", {}).get("name") == "query_data" for s in schemas)
+
+    def test_from_config(self):
+        """Test creating a single agent from shared config."""
+        config = {
+            "agents": {
+                "analyst": {
+                    "description": "Analyzes datasets",
+                    "allowed_actions": {
+                        "query_data": {"type": "tool", "args": {"query": str}},
+                        "task_complete": {},
+                    },
+                    "max_turns": 4,
+                }
+            }
+        }
+
+        agent = FormalAgent.from_config("analyst", config)
+
+        assert agent.agent_id == "analyst"
+        assert agent.spec.description == "Analyzes datasets"
+        assert "query_data" in agent.spec.allowed_actions
+        assert agent.spec.max_turns == 4
+
+    def test_create_all_from_config(self):
+        """Test creating all agents from shared config."""
+        config = {
+            "agents": {
+                "analyst": {
+                    "description": "Analyzes datasets",
+                    "allowed_actions": {"task_complete": {}},
+                },
+                "coordinator": {
+                    "description": "Coordinates workflow",
+                    "allowed_actions": {"send_info": {"to_agents": ["analyst"]}},
+                },
+            }
+        }
+
+        agents = FormalAgent.create_all_from_config(config)
+
+        assert set(agents.keys()) == {"analyst", "coordinator"}
+        assert agents["analyst"].spec.description == "Analyzes datasets"
+        assert "send_info" in agents["coordinator"].spec.allowed_actions
+
+    def test_from_config_missing_agent(self):
+        """Test from_config validation for missing agent."""
+        with pytest.raises(ValueError):
+            FormalAgent.from_config("missing", {"agents": {}})
 
 
 class TestChatResult:

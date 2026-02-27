@@ -16,6 +16,7 @@ from .action import (
 from .agent import AgentSpec, ChatResult, FormalAgent, Message
 from .builder import AgentBuilder
 from .monitor import BuiltInReferenceMonitor, FormatChecker, PolicyEnforcer
+from .policy import ActionConfig, ActionDefinition, ActionGenerator
 
 __version__ = "0.1.0"
 
@@ -38,4 +39,8 @@ __all__ = [
     "BuiltInReferenceMonitor",
     "FormatChecker",
     "PolicyEnforcer",
+    # Artifact generation
+    "ActionGenerator",
+    "ActionDefinition",
+    "ActionConfig",
 ]

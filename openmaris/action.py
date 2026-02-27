@@ -8,8 +8,10 @@ All agent behaviors are expressed as typed Actions that can be:
 """
 
 import json
+import re
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
+from typing import Any
 
 
 @dataclass
@@ -24,7 +26,7 @@ class Action(ABC):
     timestamp: int
     action_type: str = field(init=False)
 
-    def __post_init__(self):
+    def __post_init__(self) -> None:
         self.action_type = self.__class__.__name__.replace("Action", "").lower()
         if not self.action_type:
             self.action_type = "action"
@@ -45,6 +47,20 @@ class Action(ABC):
             s = str(s)
         return s.replace('"', '\\"').replace('\n', '\\n')
 
+    def _to_mfotl_literal(self, value: Any) -> str:
+        """Convert Python values into MFOTL-safe literals."""
+        if isinstance(value, str):
+            return f'"{self._escape_mfotl_string(value)}"'
+        if isinstance(value, bool):
+            return "true" if value else "false"
+        if isinstance(value, (int, float)):
+            return str(value)
+        if isinstance(value, (list, dict)):
+            return f'"{self._escape_mfotl_string(json.dumps(value))}"'
+        if value is None:
+            return '""'
+        return f'"{self._escape_mfotl_string(str(value))}"'
+
 
 @dataclass
 class SendInfoAction(Action):
@@ -61,15 +77,29 @@ class SendInfoAction(Action):
     info_type: str = "message"
     info: dict = field(default_factory=dict)
 
-    def __post_init__(self):
+    def __post_init__(self) -> None:
         self.action_type = "send_info"
 
     def to_mfotl(self) -> list[str]:
-        """Generate MFOTL event for send_info action"""
+        """Generate MFOTL events for send_info action."""
         info_str = self._escape_mfotl_string(json.dumps(self.info))
-        return [
+        events = [
             f'send_info("{self.agent_id}","{self.to_agent}","{self.info_type}","{info_str}")'
         ]
+
+        if isinstance(self.info, dict):
+            message_type = self.info.get("message_type")
+            if isinstance(message_type, str) and message_type:
+                predicate_suffix = re.sub(r"\W+", "_", message_type).strip("_")
+                if predicate_suffix:
+                    arg_values = [f'"{self.agent_id}"', f'"{self.to_agent}"']
+                    for key in sorted(self.info.keys()):
+                        if key == "message_type":
+                            continue
+                        arg_values.append(self._to_mfotl_literal(self.info[key]))
+                    events.append(f'send_{predicate_suffix}({",".join(arg_values)})')
+
+        return events
 
 
 @dataclass
@@ -86,7 +116,7 @@ class ToolCallAction(Action):
     tool_name: str = ""
     args: dict = field(default_factory=dict)
 
-    def __post_init__(self):
+    def __post_init__(self) -> None:
         self.action_type = self.tool_name
 
     def to_mfotl(self) -> list[str]:
@@ -126,7 +156,7 @@ class TaskCompleteAction(Action):
     summary: str = ""
     success: bool = True
 
-    def __post_init__(self):
+    def __post_init__(self) -> None:
         self.action_type = "task_complete"
 
     def to_mfotl(self) -> list[str]:
@@ -149,7 +179,7 @@ class ReceiveInfoAction(Action):
     info_type: str = "message"
     info: dict = field(default_factory=dict)
 
-    def __post_init__(self):
+    def __post_init__(self) -> None:
         self.action_type = "receive_info"
 
     def to_mfotl(self) -> list[str]:
@@ -172,7 +202,7 @@ class A2AMessageAction(Action):
     task_id: str = ""
     to_agent: str = ""
 
-    def __post_init__(self):
+    def __post_init__(self) -> None:
         self.action_type = "a2a_message"
 
     def to_mfotl(self) -> list[str]:
