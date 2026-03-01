@@ -26,8 +26,10 @@ Usage:
     success, result = await agent.call_mcp_tool("query_database", {"sql": "SELECT *"})
 """
 
+import asyncio
+import threading
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any, Callable, Optional
+from typing import TYPE_CHECKING, Any, Awaitable, Callable, Optional
 
 if TYPE_CHECKING:
     from ...agent import FormalAgent
@@ -243,12 +245,59 @@ class MCPToolBinder:
 
         return call_tool
 
+    def _run_async_call_sync(
+        self,
+        call_fn: Callable[[str, dict], Awaitable[Any]],
+        tool_name: str,
+        arguments: dict,
+    ) -> Any:
+        """
+        Run an async MCP call from sync code without leaking coroutine objects.
+
+        If already inside an event loop, run in a dedicated thread and block
+        until completion so callers get a concrete result or a clear error.
+        """
+        try:
+            asyncio.get_running_loop()
+        except RuntimeError:
+            try:
+                return asyncio.run(call_fn(tool_name, arguments))
+            except Exception as exc:
+                raise RuntimeError(
+                    f"MCP sync wrapper failed for tool '{tool_name}'"
+                ) from exc
+
+        result_box: dict[str, Any] = {}
+        error_box: dict[str, Exception] = {}
+
+        def run_in_thread() -> None:
+            try:
+                result_box["result"] = asyncio.run(call_fn(tool_name, arguments))
+            except Exception as exc:
+                error_box["error"] = exc
+
+        thread = threading.Thread(target=run_in_thread, daemon=True)
+        thread.start()
+        thread.join()
+
+        if "error" in error_box:
+            raise RuntimeError(
+                f"MCP sync wrapper failed for tool '{tool_name}'"
+            ) from error_box["error"]
+
+        if "result" not in result_box:
+            raise RuntimeError(
+                f"MCP sync wrapper did not produce a result for tool '{tool_name}'"
+            )
+
+        return result_box["result"]
+
     def _make_sync_wrapper(self, tool_name: str) -> Callable:
         """Create sync wrapper for agent tool registration."""
         call_fn = self._make_call_fn()
 
-        async def wrapper(**kwargs):
-            return await call_fn(tool_name, kwargs)
+        def wrapper(**kwargs: Any) -> Any:
+            return self._run_async_call_sync(call_fn, tool_name, kwargs)
 
         return wrapper
 
