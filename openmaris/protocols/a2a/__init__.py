@@ -1,46 +1,41 @@
 """
 A2A (Agent-to-Agent) Protocol support for OpenMaris.
 
-Extends the official a2a-sdk with OpenMaris Reference Monitor for
-policy-enforced agent communication.
+Extends the official a2a-sdk (>=1.1.2) with an OpenMaris reference monitor, so
+that every message crossing a process boundary is checked against the policy
+before it has effect.
 
-Main classes:
-    - FormalA2AServer: Expose a FormalAgent as an A2A server (validates incoming)
-    - FormalA2AClient: Call remote A2A agents (validates outgoing)
+    FormalA2AServer   expose an agent over A2A; checks the inbound message and
+                      the reply
+    FormalA2AClient   call a remote agent; checks before the network call
+    MessageMonitor    the single enforcement point all three hooks go through
 
-Reference: https://github.com/google/A2A
+Reference: https://a2a-protocol.org
 """
 
-# SDK types (re-exported for convenience)
 from a2a.types import (
     AgentCapabilities,
     AgentCard,
+    AgentInterface,
     AgentSkill,
-    Artifact,
-    DataPart,
-    FilePart,
     Message,
-    Part,
     Task,
     TaskState,
     TaskStatus,
-    TextPart,
 )
 
-from .agent_card import generate_agent_card
+from .agent_card import generate_agent_card, message_types
 from .client import (
     A2AAgentBinder,
     A2ACallError,
-    A2AClient,
     FormalA2AClient,
     TaskResult,
     bind_a2a_agents,
 )
-
-# OpenMaris wrappers (extend SDK with Reference Monitor)
+from .monitor import FROM_FIELD, MessageMonitor
 from .server import FormalA2AServer, FormalAgentExecutor
 
-# Backward compatibility alias
+# Kept from the pre-1.1.2 API.
 A2AServer = FormalA2AServer
 
 __all__ = [
@@ -48,27 +43,25 @@ __all__ = [
     "AgentCard",
     "AgentSkill",
     "AgentCapabilities",
+    "AgentInterface",
     "Task",
     "TaskState",
     "TaskStatus",
     "Message",
-    "TextPart",
-    "FilePart",
-    "DataPart",
-    "Part",
-    "Artifact",
-    # OpenMaris server (extends SDK)
+    # Server
     "FormalA2AServer",
     "FormalAgentExecutor",
-    "A2AServer",  # backward compat alias
-    # OpenMaris client (extends SDK)
+    "A2AServer",
+    # Client
     "FormalA2AClient",
     "A2AAgentBinder",
     "A2ACallError",
     "TaskResult",
     "bind_a2a_agents",
-    # Standalone client (SDK wrapper, no formal verification)
-    "A2AClient",
-    # Agent card generation
+    # Enforcement
+    "MessageMonitor",
+    "FROM_FIELD",
+    # Agent card
     "generate_agent_card",
+    "message_types",
 ]

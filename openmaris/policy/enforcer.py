@@ -258,9 +258,26 @@ class MonPolyEnforcer(PolicyEnforcer):
                     timeout=10,
                 )
 
+                stdout = result.stdout.strip()
+                stderr = result.stderr.strip()
+
+                # Fail closed. MonPoly exits non-zero on a parse error, for
+                # instance an undefined predicate, and prints nothing to
+                # stdout. Reading stdout alone takes that for "no rule
+                # matched", so an event the signature does not declare would be
+                # allowed and then recorded, and every later check would replay
+                # it. Report it as a violation instead.
+                if result.returncode != 0:
+                    return [f"MonPoly rejected the input: {stderr or stdout or 'no output'}"]
+
+                # MonPoly says it will not evaluate a formula by printing this
+                # and exiting 0, which is not a verdict either.
+                if "not monitorable" in stdout.lower():
+                    return [f"policy formula is not monitorable: {stdout.splitlines()[0]}"]
+
                 # Parse violations from output
                 violations = []
-                for line in result.stdout.strip().split("\n"):
+                for line in stdout.split("\n"):
                     if line.strip() and not line.startswith("#"):
                         violations.append(line.strip())
 

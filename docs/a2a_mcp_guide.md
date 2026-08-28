@@ -2,6 +2,13 @@
 
 This guide explains how to use the **A2A (Agent-to-Agent) Protocol** and **MCP (Model Context Protocol)** based on the official implementations, and how OpenMaris integrates with these protocols.
 
+> **a2a-sdk 1.1.2.** The SDK removed `A2AStarletteApplication`, `A2ACardResolver`
+> and the pydantic `a2a.types`; apps are assembled from `a2a.server.routes`
+> factories and clients from `a2a.client.create_client`. The OpenMaris wrappers
+> (`FormalA2AServer`, `FormalA2AClient`) hide that: see the README and
+> `examples/a2a_server.py`. The raw-SDK snippets below predate 1.1.2 and are
+> kept only to show what the wrappers stand in for.
+
 ## Table of Contents
 
 - [A2A Protocol Overview](#a2a-protocol-overview)

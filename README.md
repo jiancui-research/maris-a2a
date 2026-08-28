@@ -57,100 +57,87 @@ See [`examples/builder_agent.py`](examples/builder_agent.py) for a full runnable
 
 ## Build an A2A Server
 
-Extend the SDK's `AgentExecutor` with formal verification using `FormalA2AServer`.
+`FormalA2AServer` extends the SDK's `AgentExecutor`, so nothing reaches your
+handler without a policy decision first.
 
 ```python
-from openmaris import AgentBuilder
-from openmaris.protocols.a2a import FormalA2AServer
+from openmaris import AgentSpec
+from openmaris.protocols.a2a import FormalA2AServer, MessageMonitor
+from openmaris.policy import MonPolyEnforcer
 
-agent = (
-    AgentBuilder("analyst")
-    .llm("gpt-4o")
-    .tool("query_database",
-          description="Run SQL queries",
-          args={
-              "sql": {"type": str, "required": True},
-              "limit": {"type": int, "range": [1, 1000]},
-          })
-    .send_to(["coordinator"], allowed_fields=["result", "status", "error"])
-    .build()
+spec = AgentSpec(
+    agent_id="hotel_agent",
+    description="Books hotels on behalf of the customer",
+    allowed_actions={
+        "send_info": {
+            "hotel_booking_confirmation": {"description": "A confirmed booking"},
+        },
+    },
 )
 
-@agent.tool
-def query_database(sql: str, limit: int = 100):
-    return {"rows": [...], "count": limit}
+def handle(payload: dict) -> dict:
+    return {"message_type": "hotel_booking_confirmation", "booking_reference": "HTL-42"}
 
-server = FormalA2AServer(agent, host="0.0.0.0", port=8001)
-server.run()
+server = FormalA2AServer(
+    "hotel_agent", spec, MessageMonitor(MonPolyEnforcer(policy)), handle,
+    url="http://127.0.0.1:8000/",
+)
+server.run(host="127.0.0.1", port=8000)
 ```
 
-**What OpenMaris adds to the SDK:**
+To serve an agent you already built, `FormalA2AServer.from_agent(agent, handle)`
+reuses that agent's own enforcer, so a message arriving over A2A is checked
+against the same history as one it sends locally.
+
+**Two checks per request.** The peer's message before the handler runs, and the
+handler's reply before it goes back:
 
 ```
-A2A Request
+peer message
      │
+     ▼  MessageMonitor.check   ──────  blocked → task fails, handler never runs
+     │
+     ▼  your handler
+     │
+     ▼  MessageMonitor.check   ──────  blocked → task fails, reply never sent
+     │                                 undeclared message_type → task fails
      ▼
-┌─────────────────────────────────────────────────────────────────┐
-│  A2A SDK: A2AStarletteApplication + DefaultRequestHandler       │
-│                           │                                     │
-│                           ▼                                     │
-│  ┌────────────────────────────────────────────────────────────┐ │
-│  │  OpenMaris: FormalAgentExecutor (extends AgentExecutor)    │ │
-│  │                                                            │ │
-│  │  1. Extract message from request                           │ │
-│  │  2. Validate through Reference Monitor                     │ │
-│  │     - Is this request allowed by policy?                   │ │
-│  │  3. If blocked → return TaskState.failed                   │ │
-│  │  4. If allowed → agent.run()                               │ │
-│  │     - Tool calls validated before execution                │ │
-│  │     - Outgoing messages validated before send              │ │
-│  └────────────────────────────────────────────────────────────┘ │
-└─────────────────────────────────────────────────────────────────┘
+   reply
 ```
+
+The reply is held to the spec as well as to the policy: its `message_type` must
+be one the agent advertises. That keeps the advertised surface, which is where
+the agent card's skills come from, equal to the admitted one.
 
 ---
 
 ## Build an A2A Client
 
-Call remote A2A agents with policy enforcement using `FormalA2AClient`.
+`FormalA2AClient` checks a message **before the network call**, so a blocked
+payload never reaches an HTTP request.
 
 ```python
-from openmaris import AgentBuilder
-from openmaris.protocols.a2a import A2AAgentBinder
+import httpx
+from openmaris.protocols.a2a import FormalA2AClient, MessageMonitor
 
-agent = (
-    AgentBuilder("coordinator")
-    .llm("gpt-4o")
-    .send_to(["analyst", "reporter"], allowed_fields=["task", "input", "priority"])
-    .build()
-)
+client = FormalA2AClient("customer", "hotel_agent", MessageMonitor(enforcer))
 
-binder = A2AAgentBinder(agent)
-analyst = await binder.bind_agent("http://localhost:8001", alias="analyst")
+async with httpx.AsyncClient() as http:
+    # Refuses a URL whose agent card names someone other than "hotel_agent":
+    # the peer id is the recipient argument of every event this client emits.
+    await client.connect("http://127.0.0.1:8000", http)
 
-success, result = await analyst.send_task(
-    "Analyze Q4 sales data",
-    input_data={"quarter": "Q4", "year": 2024}
-)
+    result = await client.send({"message_type": "hotel_customer_info", "name": "Ada"})
+    print(result.accepted, result.text or result.reason)
+
+    await client.close()
 ```
 
-**What OpenMaris adds to the SDK:**
+The receiver checks the same message again against its own history, because the
+callee does not trust the caller's enforcement.
 
-```
-analyst.send_task("Analyze data", input_data={...})
-     │
-     ▼
-┌─────────────────────────────────────────────────────────────────┐
-│  OpenMaris: FormalA2AClient (wraps SDK's A2AClient)             │
-│                                                                 │
-│  1. Build message payload                                       │
-│  2. Validate through Reference Monitor                          │
-│     - Is "analyst" in to_agents?                                │
-│     - Are fields in allowed_fields?                             │
-│  3. If blocked → return (False, error) - NO HTTP call made      │
-│  4. If allowed → SDK's A2AClient makes HTTP call                │
-└─────────────────────────────────────────────────────────────────┘
-```
+Both ends are covered by `result.accepted`: this agent's own policy blocked it
+and nothing was sent, or the peer's policy did and it reports a failed task.
 
 ---
 
@@ -183,7 +170,7 @@ success, result = await binder.call("read_file", path="/data/report.txt")
 | A2A SDK (Original) | OpenMaris (Extension) |
 |--------------------|-----------------------|
 | `AgentExecutor` - you implement | `FormalAgentExecutor` - validates incoming requests |
-| `A2AClient` - calls remote agents | `FormalA2AClient` - validates before calling |
+| `Client` - calls remote agents | `FormalA2AClient` - validates before the network call |
 | No policy checking | `AgentSpec` defines allowed actions |
 | Any request processed | Requests validated against policy |
 | Any tool runs | Tools validated (types, ranges) before execution |
@@ -364,14 +351,15 @@ agent = (
     .build()
 )
 
-server = A2AServer(agent, host="0.0.0.0", port=8080)
-server.run()
+server = FormalA2AServer.from_agent(agent, handle, port=8000)
+server.run(port=8000)
 ```
 
-Runnable reference example:
+Runnable reference example, server and client:
 
 ```bash
-uv run python examples/a2a_server.py
+uv run --extra a2a python examples/a2a_server.py    # one terminal
+uv run --extra a2a python examples/a2a_client.py    # another
 ```
 
 ## MCP Integration

@@ -1,92 +1,64 @@
-"""
-Agent Card generation for A2A protocol.
+"""Agent Card generation, derived from an AgentSpec."""
+from __future__ import annotations
 
-Uses the official a2a-sdk types. OpenMaris-specific logic converts
-AgentSpec.allowed_actions into SDK AgentSkill objects.
+from typing import TYPE_CHECKING
 
-Agent Cards are served at /.well-known/agent.json for discovery.
-"""
-
-from typing import TYPE_CHECKING, Optional
-
-from a2a.types import AgentCapabilities, AgentCard, AgentSkill
+from a2a.types import AgentCapabilities, AgentCard, AgentInterface, AgentSkill
+from a2a.utils import TransportProtocol
 
 if TYPE_CHECKING:
     from ...agent import AgentSpec
 
 
+def message_types(spec: "AgentSpec") -> dict[str, dict]:
+    """Message types the spec admits, i.e. the send_X predicates it emits.
+
+    Message schemas live under ``send_info``, with the agent's tools as
+    siblings of it, so only ``send_info`` is read: a tool is an admitted action
+    but not a message any policy quantifies over. A spec that declares no
+    ``send_info`` admits no message types, and the executor then rejects every
+    reply.
+    """
+    actions = spec.allowed_actions
+    send_info = actions.get("send_info") if isinstance(actions, dict) else None
+    if not isinstance(send_info, dict):
+        return {}
+    return {name: s for name, s in send_info.items() if isinstance(s, dict)}
+
+
 def generate_agent_card(
     spec: "AgentSpec",
-    url: str = "",
+    url: str = "http://127.0.0.1:8000/",
     version: str = "1.0.0",
-    capabilities: Optional[AgentCapabilities] = None,
-    security_schemes: Optional[dict] = None,
 ) -> AgentCard:
+    """Build an Agent Card whose skills are the spec's message types.
+
+    Deriving the skills mechanically keeps the advertised surface from drifting
+    away from the admitted one: a skill exists exactly when the spec declares
+    the message type whose send_X predicate the policies quantify over, and
+    FormalAgentExecutor enqueues a reply only if its message_type is on that
+    same list. Tools and built-in actions are not messages, so they are not
+    advertised.
     """
-    Generate Agent Card from AgentSpec.
-
-    Converts AgentSpec.allowed_actions into A2A-compliant skills.
-
-    Args:
-        spec: AgentSpec defining agent capabilities
-        url: Base URL where agent is accessible
-        version: Version string
-        capabilities: Agent capabilities (defaults to basic)
-        security_schemes: Security schemes dict
-
-    Returns:
-        AgentCard instance with skills derived from allowed_actions
-    """
-    skills = []
-
-    for action_name, action_spec in spec.allowed_actions.items():
-        if action_name in ("send_info", "task_complete", "receive_info"):
-            # Skip built-in actions for external exposure
-            continue
-
-        # Generate input schema from action spec (for future use)
-        if "args" in action_spec:
-            properties = {}
-            required = []
-
-            for arg_name, arg_spec in action_spec["args"].items():
-                if isinstance(arg_spec, dict):
-                    arg_type = arg_spec.get("type", str)
-                    if arg_spec.get("required"):
-                        required.append(arg_name)
-                else:
-                    arg_type = arg_spec
-
-                type_map = {
-                    str: "string",
-                    int: "integer",
-                    float: "number",
-                    bool: "boolean",
-                    list: "array",
-                    dict: "object",
-                }
-                json_type = type_map.get(arg_type, "string")
-                properties[arg_name] = {"type": json_type}
-
-            # input_schema built for future use with skill input schemas
-            # Currently A2A SDK AgentSkill doesn't accept inputSchema directly
-
-        skills.append(
-            AgentSkill(
-                id=action_name,
-                name=action_name,
-                description=action_spec.get("description", ""),
-                tags=[],
-            )
+    skills = [
+        AgentSkill(
+            id=name,
+            name=name,
+            description=schema.get("description", ""),
+            tags=[],
         )
+        for name, schema in message_types(spec).items()
+    ]
 
     return AgentCard(
         name=spec.agent_id,
         description=spec.description,
         version=version,
-        url=url,
-        capabilities=capabilities or AgentCapabilities(streaming=False),
-        skills=skills,
+        supported_interfaces=[
+            AgentInterface(url=url, protocol_binding=TransportProtocol.JSONRPC.value)
+        ],
+        capabilities=AgentCapabilities(streaming=False),
         default_input_modes=["text/plain"],
         default_output_modes=["text/plain"],
+        skills=skills,
     )
