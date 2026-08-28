@@ -1,5 +1,5 @@
 # HospitalGPT policy set (OpenMaris port)
-# Mirrors formal_maris_beta intent for outreach freshness.
+# Mirrors the Maris artifact's outreach-freshness requirement.
 
 sig_file: hospitalgpt.sig
 

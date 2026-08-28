@@ -1,6 +1,6 @@
 # HospitalGPT Quickstart
 
-This example ports the `formal_maris_beta` HospitalGPT use case into OpenMaris-native agents.
+This example ports the Maris research artifact's HospitalGPT use case into OpenMaris-native agents.
 
 ## What It Demonstrates
 

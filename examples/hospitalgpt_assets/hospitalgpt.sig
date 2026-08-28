@@ -1,6 +1,6 @@
 # HospitalGPT OpenMaris MFOTL Signature
 # Generated from hospitalgpt.yaml
-# Compatible with formal_maris_beta HospitalGPT format
+# Compatible with the Maris artifact's HospitalGPT format
 
 # Tool predicates
 get_patients_by_condition(agent:string,condition:string,max_age:int,min_age:int)

@@ -2,7 +2,7 @@
 """
 HospitalGPT - OpenMaris-native patient outreach demo.
 
-This ports the HospitalGPT use case from formal_maris_beta into open_maris_beta
+This ports the HospitalGPT use case from the Maris research artifact into OpenMaris
 using native OpenMaris AgentSpec/FormalAgent definitions while keeping
 YAML/SIG artifacts compatible with the formal use case format.
 
@@ -242,7 +242,7 @@ def generate_sig_text(config: dict[str, Any]) -> str:
     lines: list[str] = [
         "# HospitalGPT OpenMaris MFOTL Signature",
         "# Generated from hospitalgpt.yaml",
-        "# Compatible with formal_maris_beta HospitalGPT format",
+        "# Compatible with the Maris artifact's HospitalGPT format",
         "",
         "# Tool predicates",
     ]

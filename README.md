@@ -235,7 +235,7 @@ uv run python examples/mfotl_policy_demo.py
 # A2A server example
 uv run python examples/a2a_server.py
 
-# HospitalGPT (formal_maris_beta port)
+# HospitalGPT (ported from the research artifact)
 # 1) regenerate formal-compatible YAML/SIG artifacts
 uv run python examples/hospitalgpt.py --generate-artifacts
 # 2) run workflow with policy-enforcement demos (includes blocked actions)
