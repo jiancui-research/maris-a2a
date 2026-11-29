@@ -45,7 +45,7 @@ def generate_agent_card(
             id=name,
             name=name,
             description=schema.get("description", ""),
-            tags=[],
+            tags=schema.get("tags") or [name],
         )
         for name, schema in message_types(spec).items()
     ]
@@ -55,7 +55,8 @@ def generate_agent_card(
         description=spec.description,
         version=version,
         supported_interfaces=[
-            AgentInterface(url=url, protocol_binding=TransportProtocol.JSONRPC.value)
+            AgentInterface(url=url, protocol_binding=TransportProtocol.JSONRPC.value,
+                           protocol_version="1.0")
         ],
         capabilities=AgentCapabilities(streaming=False),
         default_input_modes=["text/plain"],
