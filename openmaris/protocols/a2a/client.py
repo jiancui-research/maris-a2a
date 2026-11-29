@@ -4,6 +4,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+from copy import deepcopy
 from dataclasses import dataclass, field
 from typing import Any, Optional
 
@@ -93,7 +94,7 @@ class FormalA2AClient:
             signature_verifier=verify_peer,
         )
 
-    async def send(self, payload: dict) -> TaskResult:
+    async def send(self, payload: dict, *, timestamp: int | None = None) -> TaskResult:
         """Check a message, then send it if the policy allows.
 
         ``accepted`` is False for both ends: this agent's own policy blocked it
@@ -108,9 +109,13 @@ class FormalA2AClient:
         if self._client is None:
             raise RuntimeError("connect() must be called before send()")
 
-        allowed, reason, payload = await self.monitor.check(
-            self.agent_id, self.peer_id, payload
-        )
+        payload = deepcopy(payload)
+        if timestamp is None:
+            allowed, reason, payload = await self.monitor.check(self.agent_id, self.peer_id, payload)
+        else:
+            allowed, reason, payload = await self.monitor.check(
+                self.agent_id, self.peer_id, payload, timestamp=timestamp
+            )
         if not allowed:
             return TaskResult(accepted=False, reason=reason)
 
