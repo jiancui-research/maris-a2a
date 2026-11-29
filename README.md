@@ -27,7 +27,7 @@ policy. For formal policies use `openmaris.policy.MonPolyEnforcer`.
 ### Use as a library
 
 ```bash
-uv add "openmaris[all]"
+uv add 'openmaris[a2a] @ git+https://github.com/jiancui-research/maris-a2a.git@81cffd1cdd4eb517c589ee2f6f24151936dbd249'
 ```
 
 ---
