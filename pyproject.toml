@@ -58,8 +58,8 @@ all = [
 ]
 
 [project.urls]
-Homepage = "https://github.com/jiancui-research/open_maris_beta"
-Repository = "https://github.com/jiancui-research/open_maris_beta"
+Homepage = "https://github.com/jiancui-research/maris-a2a"
+Repository = "https://github.com/jiancui-research/maris-a2a"
 
 [build-system]
 requires = ["hatchling"]

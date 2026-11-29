@@ -2,7 +2,7 @@
 
 Formal verification layer for multi-agent systems with pre-execution policy enforcement.
 
-[![CI](https://github.com/jiancui-research/open_maris_beta/actions/workflows/ci.yml/badge.svg)](https://github.com/jiancui-research/open_maris_beta/actions/workflows/ci.yml)
+[![CI](https://github.com/jiancui-research/maris-a2a/actions/workflows/ci.yml/badge.svg)](https://github.com/jiancui-research/maris-a2a/actions/workflows/ci.yml)
 [![Python 3.10+](https://img.shields.io/badge/python-3.10+-blue.svg)](https://www.python.org/downloads/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
 
@@ -13,6 +13,14 @@ OpenMaris extends agent workflows with a built-in Reference Monitor that validat
 - A2A protocol integration (Google A2A SDK wrappers)
 - MCP tool integration (Model Context Protocol binders/servers)
 - MFOTL event logging and policy enforcement
+
+For a local A2A run with no model credentials, install the locked dependencies
+with `uv sync --locked --extra a2a`, then run
+`uv run --locked --extra a2a python examples/a2a_server.py` and
+`uv run --locked --extra a2a python examples/a2a_client.py` in separate terminals.
+The client reports decisions for a permitted hotel message and a restricted
+travel message. The examples use synthetic data and a simple demonstration
+policy. For formal policies use `openmaris.policy.MonPolyEnforcer`.
 
 ## Installation
 
@@ -250,8 +258,8 @@ HospitalGPT quickstart: [docs/hospitalgpt_quickstart.md](docs/hospitalgpt_quicks
 ## Development
 
 ```bash
-git clone https://github.com/jiancui-research/open_maris_beta.git
-cd open_maris_beta
+git clone https://github.com/jiancui-research/maris-a2a.git
+cd maris-a2a
 uv sync --all-extras
 ```
 
